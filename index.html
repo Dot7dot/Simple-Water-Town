@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no" />
+  <title>簡單喝水小鎮 Simple Water Town</title>
+  <meta name="description" content="簡潔黑白風格的喝水小鎮：喝水就會長出植物 · A minimal black-and-white water-drinking town" />
+  <meta name="theme-color" content="#ffffff" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="簡單喝水" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" id="favicon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;800;900&display=swap" />
+  <link rel="stylesheet" href="vendor/animate.min.css" />
+  <link rel="stylesheet" href="css/app.css" />
+</head>
+<body>
+  <!-- Loading screen: blue rain lines over a line-art sprout + a water fact -->
+  <div id="loader" class="loader" role="status" aria-live="polite">
+    <div class="loader-art" aria-hidden="true">
+      <div class="rain"><i></i><i></i><i></i><i></i><i></i></div>
+      <img class="loader-sprout" src="assets/plants/_sprout.png" alt="" />
+    </div>
+    <div class="loader-title" id="loaderTitle">簡單喝水小鎮</div>
+    <div class="loader-bar"><div class="loader-fill"></div></div>
+    <div class="loader-msg" id="loaderMsg">正在灌溉…</div>
+    <button class="tip-card" id="tipCard" type="button">
+      <span class="tip-icon" id="tipIcon"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3C9 7.5 5.5 11 5.5 15a6.5 6.5 0 0 0 13 0C18.5 11 15 7.5 12 3z"/></svg></span>
+      <span class="tip-body">
+        <span class="tip-head" id="tipHead">你知道嗎？</span>
+        <span class="tip-text" id="tipText"></span>
+        <span class="tip-next" id="tipNext">點一下看下一則</span>
+      </span>
+    </button>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true"></span>
+        <span class="brand-name" data-i18n="appName"></span>
+      </div>
+      <div class="top-actions">
+        <button class="chip lang-btn" id="langBtn" type="button" aria-label="Language">EN</button>
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings"></button>
+      </div>
+    </header>
+
+    <main class="views">
+      <section id="view-city" class="view active" aria-label="City">
+        <div id="cityCanvas" class="city-canvas"></div>
+        <div class="hud" id="hud">
+          <div class="hud-card" id="hudCard"></div>
+          <button class="drink-nudge" id="drinkNudge" type="button" hidden></button>
+          <div class="thirst-banner" id="thirstBanner" hidden></div>
+        </div>
+        <div class="fab-col">
+          <button class="fab" id="cameraBtn" type="button"></button>
+        </div>
+        <div class="realm-title" id="realmTitle" hidden></div>
+        <div class="info-card" id="infoCard" hidden></div>
+        <div class="place-bar" id="placeBar" hidden></div>
+        <button class="drink-btn" id="drinkBtn" type="button"></button>
+      </section>
+
+      <section id="view-diary" class="view" aria-label="Diary"></section>
+    </main>
+
+    <nav class="tabbar" id="tabbar">
+      <button class="tab active" data-tab="city" type="button"></button>
+      <button class="tab" data-tab="diary" type="button"><span class="tab-dot" id="diaryDot" hidden></span></button>
+    </nav>
+  </div>
+
+  <div id="layer" class="layer"></div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="flash" class="flash"></div>
+
+  <script type="module" src="js/main.js"></script>
+  <noscript>請開啟 JavaScript 才能使用簡單喝水小鎮。Please enable JavaScript.</noscript>
+</body>
+</html>
