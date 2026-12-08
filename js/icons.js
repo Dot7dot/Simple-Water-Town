@@ -26,6 +26,8 @@ export const ICON = {
   move: line('<path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>'),
   trash: line('<path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 13h10l1-13"/><path d="M9 7V4h6v3"/>'),
   plus: line('<path d="M12 5v14M5 12h14"/>'),
+  minus: line('<path d="M5 12h14"/>'),
+  fit: line('<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>'),
   edit: line('<path d="M4 20h4L19 9l-4-4L4 16z"/>'),
   chevL: line('<path d="M15 6l-6 6 6 6"/>'),
   chevR: line('<path d="M9 6l6 6-6 6"/>'),

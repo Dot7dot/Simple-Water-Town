@@ -49,10 +49,18 @@ function roundRect(x, c, y, w, h, r) {
   else { x.moveTo(c + r, y); x.arcTo(c + w, y, c + w, y + h, r); x.arcTo(c + w, y + h, c, y + h, r); x.arcTo(c, y + h, c, y, r); x.arcTo(c, y, c + w, y, r); x.closePath(); }
 }
 
+const ZOOM_MIN = 0.6;
+const ZOOM_MAX = 3.5;
+
 export class Board {
-  constructor(container, { onTap, insets } = {}) {
+  constructor(container, { onTap, insets, onView } = {}) {
     this.container = container;
     this.onTap = onTap;
+    this.onView = onView;
+    // free zoom and pan: zoom 1 = the whole land fits; the pan is in screen pixels
+    this.zoom = 1; this.panX = 0; this.panY = 0;
+    this.pointers = new Map();
+    this.gesture = null;
     this.insets = insets || (() => ({ top: 0, bottom: 0 }));
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'board-canvas';
@@ -71,7 +79,7 @@ export class Board {
     this.puffs = [];
     this.labels = { clear: 'Tap to clear' };
     this.bounceAt = 0;
-    this.canvas.addEventListener('pointerup', (e) => this.handleTap(e));
+    this.bindGestures();
     window.addEventListener('resize', () => this.resize());
     if (window.ResizeObserver) new ResizeObserver(() => this.resize()).observe(container);
     this.resize();
@@ -105,9 +113,104 @@ export class Board {
     const availW = this.w - 28;
     const availH = Math.max(120, this.h - ins.top - ins.bottom - 20);
     const cell = Math.min(availW / cols, availH / rows, 84);
-    this.cell = cell;
-    this.ox = (this.w - cell * cols) / 2 - x0 * cell;
-    this.oy = ins.top + 10 + (availH - cell * rows) / 2 - z0 * cell;
+    // the fitted view (zoom 1) ...
+    this.fit = { cell, ox: (this.w - cell * cols) / 2 - x0 * cell, oy: ins.top + 10 + (availH - cell * rows) / 2 - z0 * cell, x0, z0, cols, rows, top: ins.top + 10, availH };
+    // ... scaled about the centre of the board area, then panned
+    this.applyView();
+  }
+
+  applyView() {
+    const f = this.fit; if (!f) return;
+    const z = this.zoom;
+    const cell = f.cell * z;
+    const cx = this.w / 2; const cy = f.top + f.availH / 2;
+    let ox = cx - (cx - f.ox) * z + this.panX;
+    let oy = cy - (cy - f.oy) * z + this.panY;
+    // keep the land on screen: when it is bigger than the view it can be dragged edge to edge,
+    // when it is smaller it stays centred
+    const clamp = (o, x0, n, lo, hi) => {
+      const size = cell * n; const left = o + x0 * cell;
+      if (size <= hi - lo) return lo + (hi - lo - size) / 2 - x0 * cell;
+      return Math.min(lo, Math.max(hi - size, left)) - x0 * cell;
+    };
+    const nx = clamp(ox, f.x0, f.cols, 14, this.w - 14);
+    const ny = clamp(oy, f.z0, f.rows, f.top, f.top + f.availH);
+    this.panX += nx - ox; this.panY += ny - oy;
+    this.cell = cell; this.ox = nx; this.oy = ny;
+    this.onView?.(this.isZoomed());
+  }
+
+  isZoomed() { return Math.abs(this.zoom - 1) > 0.02; }
+
+  // zoom to `z`, keeping the screen point (px, py) over the same spot of land
+  zoomAt(z, px, py) {
+    z = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z));
+    const fx = (px - this.ox) / this.cell; const fz = (py - this.oy) / this.cell;
+    const f = this.fit; const cx = this.w / 2; const cy = f.top + f.availH / 2;
+    const cell = f.cell * z;
+    this.zoom = z;
+    this.panX = (px - fx * cell) - (cx - (cx - f.ox) * z);
+    this.panY = (py - fz * cell) - (cy - (cy - f.oy) * z);
+    this.applyView();
+  }
+
+  panBy(dx, dy) { this.panX += dx; this.panY += dy; this.applyView(); }
+
+  resetView() { this.zoom = 1; this.panX = 0; this.panY = 0; this.applyView(); }
+
+  // zoom in / out from a button, about the centre of the board area
+  zoomStep(dir) {
+    const f = this.fit;
+    this.zoomAt(this.zoom * (dir > 0 ? 1.4 : 1 / 1.4), this.w / 2, f.top + f.availH / 2);
+  }
+
+  /* ------------------------------------------------------- gestures */
+  bindGestures() {
+    const c = this.canvas;
+    const local = (e) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    const pair = () => { const [a, b] = [...this.pointers.values()]; return { d: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mx: (a[0] + b[0]) / 2, my: (a[1] + b[1]) / 2 }; };
+    c.addEventListener('pointerdown', (e) => {
+      try { c.setPointerCapture(e.pointerId); } catch { /* not supported */ }
+      this.pointers.set(e.pointerId, local(e));
+      if (this.pointers.size === 1) this.gesture = { start: local(e), moved: false, multi: false };
+      else if (this.pointers.size === 2) { this.gesture = { ...(this.gesture || {}), multi: true, moved: true, pinch: { ...pair(), zoom: this.zoom } }; }
+    });
+    c.addEventListener('pointermove', (e) => {
+      if (!this.pointers.has(e.pointerId)) return;
+      const prev = this.pointers.get(e.pointerId);
+      const cur = local(e);
+      this.pointers.set(e.pointerId, cur);
+      const g = this.gesture; if (!g) return;
+      if (this.pointers.size >= 2 && g.pinch) {
+        const p = pair();
+        this.zoomAt(g.pinch.zoom * (p.d / g.pinch.d), p.mx, p.my);
+        this.panBy(p.mx - g.pinch.mx, p.my - g.pinch.my);
+        g.pinch.mx = p.mx; g.pinch.my = p.my;
+        return;
+      }
+      if (!g.moved && Math.hypot(cur[0] - g.start[0], cur[1] - g.start[1]) > 8) g.moved = true;
+      if (g.moved && !g.multi) this.panBy(cur[0] - prev[0], cur[1] - prev[1]);
+    });
+    const end = (e) => {
+      if (!this.pointers.has(e.pointerId)) return;
+      this.pointers.delete(e.pointerId);
+      const g = this.gesture;
+      if (this.pointers.size === 0) {
+        this.gesture = null;
+        if (g && !g.moved && !g.multi && e.type === 'pointerup') this.handleTap(e);
+      } else if (g && g.pinch) {
+        // one finger lifted: the other one keeps panning, never taps
+        g.pinch = null;
+      }
+    };
+    c.addEventListener('pointerup', end);
+    c.addEventListener('pointercancel', end);
+    c.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const [px, py] = local(e);
+      if (e.ctrlKey || Math.abs(e.deltaY) >= Math.abs(e.deltaX)) this.zoomAt(this.zoom * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022)), px, py);
+      else this.panBy(-e.deltaX, -e.deltaY);
+    }, { passive: false });
   }
 
   cellXY(x, z) { return [this.ox + x * this.cell, this.oy + z * this.cell]; }
@@ -120,6 +223,7 @@ export class Board {
     this.idx = buildIndex(state);
     this.realm = realmOf(state);
     this.key = `${this.realm}|${landRect(state).join(',')}`;
+    if (prevKey && prevKey.split('|')[0] !== this.realm) { this.zoom = 1; this.panX = 0; this.panY = 0; } // a new realm starts fitted
     if (prevKey !== this.key) this.layout();
     this.locked = nextLandCells(state);
     if (this.selected && !state.plants.some((p) => p.id === this.selected)) this.selected = null;
