@@ -72,7 +72,7 @@ export async function startApp() {
 
   window.addEventListener('wt:ready', () => {
     board.resize();
-    if (res.deaths.length) toast(t('plantsDied', { n: res.deaths.length }), { icon: ICON.warnSmall, warn: true, ms: 4000 });
+    dayNews(res);
     if (!state.welcomed) showWelcome();
     else if (!maybeMorningReview()) maybeRealmIntro();
   }, { once: true });
@@ -95,7 +95,7 @@ function checkDay() {
   const r = G.processDays(state, now());
   save();
   renderAll();
-  if (r.deaths.length) toast(t('plantsDied', { n: r.deaths.length }), { icon: ICON.warnSmall, warn: true, ms: 4000 });
+  dayNews(r);
   maybeMorningReview();
 }
 
@@ -103,6 +103,7 @@ function checkDay() {
 function renderStatic() {
   $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $('#langBtn').textContent = getLang() === 'zh' ? 'EN' : '中';
+  if (board) board.labels.clear = t('tapToClear');
   $('#settingsBtn').innerHTML = ICON.gear;
   $('#settingsBtn').setAttribute('aria-label', t('settings'));
   const tabs = { city: ICON.city, diary: ICON.book };
@@ -287,10 +288,30 @@ function renderThirstIcon() {
 }
 
 function renderThirst() {
+  const withered = R().plants.filter((p) => !p.stored && p.dead && !p.rotten).length;
   const n = R().plants.filter((p) => !p.stored && G.plantStatus(R(), p, now()).warn).length;
   const el = $('#thirstBanner');
-  el.hidden = n === 0;
-  if (n) el.innerHTML = `<span class="bang">!</span>${esc(t('plantsThirsty', { n }))}`;
+  el.hidden = n === 0 && withered === 0;
+  if (withered) el.innerHTML = `<span class="bang">!</span>${esc(t('witheredBanner', { n: withered }))}`;
+  else if (n) el.innerHTML = `<span class="bang">!</span>${esc(t('plantsThirsty', { n }))}`;
+  renderLimit();
+}
+
+// Water intoxication: red warning when today's total gets within 1000 ml of the daily cap
+function renderLimit() {
+  const info = G.limitInfo(state, now());
+  const el = $('#limitBanner');
+  el.hidden = !info.warn;
+  if (info.warn) {
+    el.innerHTML = `<span class="bang">!</span><span>${esc(info.over ? t('limitOver', { today: info.today, limit: info.limit }) : t('limitWarn', { today: info.today, limit: info.limit, left: info.left }))}</span>`;
+  }
+}
+
+// news after the day changes: plants that withered, plants that rotted
+function dayNews(r) {
+  const rotted = r.closed.reduce((s, e) => s + (e.rotted || 0), 0);
+  if (r.deaths.length) toast(t('plantsWithered', { n: r.deaths.length }), { icon: ICON.warnSmall, warn: true, ms: 4200 });
+  if (rotted) setTimeout(() => toast(t('plantsRotted', { n: rotted }), { icon: ICON.warnSmall, warn: true, ms: 4200 }), 600);
 }
 
 /* ================================================================ drinking */
@@ -307,6 +328,7 @@ function openDrink() {
       <button data-v="drink">${bottleSVG('cup', null, 22)}${t('typeDrink')}</button>
     </div>
     <p class="note" id="halfNote">${t('drinkHalf')}</p>
+    <p class="limit-note" id="limitNote" hidden></p>
     <div class="bottle-grid" id="bottleGrid"></div>
     <button class="btn primary block big" id="gulpBtn"></button>`);
   let managing = false;
@@ -321,6 +343,16 @@ function openDrink() {
       </button>`).join('') + `<button class="bottle-card add" data-act="add">${ICON.plus}<span class="bn">${t('addBottle')}</span></button>`;
     const b = state.bottles.find((x) => x.id === bid);
     $('#gulpBtn', sheet.el).textContent = b ? `${t('confirmDrink')} ${b.capacity} ml` : t('confirmDrink');
+    // what this drink would do to the daily cap and the hourly pace
+    const pv = G.limitInfo(state, now(), b ? b.capacity : 0);
+    const notes = [];
+    if (pv.over) notes.push(t('previewOver', { after: pv.today, limit: pv.limit }));
+    else if (pv.warn) notes.push(pv.left === 0 ? t('previewAtCap', { limit: pv.limit }) : t('previewWarn', { after: pv.today, limit: pv.limit, left: pv.left }));
+    if (pv.fast) notes.push(t('previewFast', { hour: pv.hour }));
+    const ln = $('#limitNote', sheet.el);
+    ln.hidden = !notes.length;
+    ln.innerHTML = notes.map((n) => `<span>${esc(n)}</span>`).join('');
+    $('#gulpBtn', sheet.el).classList.toggle('danger', pv.over);
   };
   sheet.el.addEventListener('click', (e) => {
     const tb = e.target.closest('#typeSeg button');
@@ -353,6 +385,13 @@ function doDrink(bid, type) {
   renderThirst();
   renderThirstIcon();
   toast(t('wateredAll', { n: res.watered }), { icon: type === 'drink' ? bottleSVG('cup', null, 22) : ICON.dropLine });
+  const revived = Object.values(res.realms).reduce((s, r) => s + r.revived.length, 0);
+  if (revived) setTimeout(() => toast(t('plantsRevived', { n: revived }), { icon: ICON.leaf, ms: 3200 }), 300);
+  if (res.rotted.length) {
+    setTimeout(() => toast(t('floodRot', { n: res.rotted.length, limit: res.limit.limit }), { icon: ICON.warnSmall, warn: true, ms: 5000 }), 500);
+    haptic(80);
+  } else if (res.limit.warn) setTimeout(() => toast(t('limitWarn', { today: res.limit.today, limit: res.limit.limit, left: res.limit.left }), { icon: ICON.warnSmall, warn: true, ms: 4500 }), 500);
+  if (res.limit.fast) setTimeout(() => toast(t('fastWarn', { hour: res.limit.hour }), { icon: ICON.warnSmall, warn: true, ms: 4500 }), 1100);
   setTimeout(() => {
     board.sync(R(), now());
     const cur = res.realms[realmId()] || res;
@@ -456,12 +495,27 @@ function openBottleEditor(bottle, after) {
 /* ================================================================ board interaction */
 function onTap(pick) {
   if (mode === 'place') { placeTap(pick); return; }
-  if (pick.kind === 'plant') { haptic(8); selectPlant(pick.id); return; }
+  if (pick.kind === 'plant') {
+    const hum = R().plants.find((p) => p.id === pick.id && p.rotten);
+    if (hum) { clearHumus(hum); return; }
+    haptic(8); selectPlant(pick.id); return;
+  }
   deselect();
   if (pick.locked) {
     const lp = G.landProgress(R());
     if (!lp.done) toast(t('landLocked', { n: Math.ceil(lp.remaining) }), { icon: ICON.lock });
   }
+}
+
+// humus is cleared with one tap
+function clearHumus(p) {
+  board.puff(p.x, p.z);
+  G.removePlant(R(), p.id);
+  save();
+  haptic(15);
+  board.sync(R(), now());
+  renderThirst();
+  toast(t('humusCleared'), { icon: ICON.trash, ms: 1800 });
 }
 
 function selectPlant(id) {
@@ -484,7 +538,7 @@ function renderInfo() {
   const sp = PLANT_MAP[p.species];
   const st = G.plantStatus(R(), p, now());
   const lines = [];
-  if (p.dead) lines.push(`<span class="pill red">${t('deadInfo')}</span>`);
+  if (p.dead) lines.push(`<span class="pill red">${t('witheredInfo')}</span>`);
   else if (st.daysDry === 0) lines.push(`<span class="pill">${t('wateredToday')}</span>`);
   else lines.push(`<span class="pill ${st.warn ? 'red' : ''}">${t('daysDry', { n: st.daysDry })}</span>`);
   if (!p.dead && st.urgent) lines.push(`<span class="pill red">${t('dieToday')}</span>`);
@@ -649,6 +703,7 @@ function coverHTML() {
       <span>${t('times', { n: y.count })}</span>
       ${y.drink ? `<span>${t('beverage')} ${y.drink} ml</span>` : ''}
       ${y.died ? `<span>${t('witheredN', { n: y.died })}</span>` : ''}
+      ${y.rotted ? `<span>${t('rottedN', { n: y.rotted })}</span>` : ''}
     </div>
     <div class="cover-tips">
       ${tx.tips.map((s) => `<div class="cover-tip">${esc(s)}</div>`).join('')}

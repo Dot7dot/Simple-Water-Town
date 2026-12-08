@@ -1,7 +1,7 @@
 // Pure game rules. No DOM, no three.js — can be tested in Node.
 import {
   GRID, TERRAIN, LEGACY_TERRAIN, LAND_LEVELS, ML_PER_COIN, DRINK_FACTOR, DEFAULT_GOAL, SPROUT_EVERY_ML, LEAF_EVERY_ML,
-  PERFECT_MIN, PERFECT_MAX, DIE_AFTER_DRY_DAYS, SEED_PRICE, TIERS, TIER_ORDER,
+  PERFECT_MIN, PERFECT_MAX, DIE_AFTER_DRY_DAYS, DAILY_WATER_LIMIT, LIMIT_WARN_MARGIN, HOURLY_WATER_LIMIT, ROT_EVERY_ML, SEED_PRICE, TIERS, TIER_ORDER,
   PLANTS, PLANT_MAP, BUILDINGS, BUILDING_MAP, BOTTLE_PRESETS,
   REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL,
 } from './data.js';
@@ -140,6 +140,10 @@ export function migrate(state) {
   state.diary ||= {};
   state.leafCarry ||= 0;
   state.goal ||= DEFAULT_GOAL;
+  const todayKey = dayKey(Date.now());
+  for (const p of state.plants.concat(...Object.values(state.realms || {}).map((r) => r.plants || []))) {
+    if (p.dead && !p.rotten && (!p.diedOn || dayDiff(p.diedOn, todayKey) >= 1)) { p.rotten = true; p.rottenOn = p.rottenOn || todayKey; }
+  }
   state.remindHours ??= 3;
   if (!state.terrain) {
     // towns created before land expansion keep their original, fully open island
@@ -460,6 +464,7 @@ export function hydrationTier(state, now) { return tierFromRatio(hydrationRatio(
 
 /* ----------------------------------------------------- plant status */
 export function plantStage(p) {
+  if (p.rotten) return 'rotten';
   if (p.dead) return 'dead';
   if (p.mound) return 'mound';
   const sp = PLANT_MAP[p.species];
@@ -486,6 +491,8 @@ export function plantStatus(state, p, now) {
   return {
     daysDry,
     dead: p.dead,
+    withered: !!p.dead && !p.rotten,   // can still be saved by drinking today
+    rotten: !!p.rotten,                // humus: tap to remove
     warn: !p.dead && daysDry >= 2,
     urgent: !p.dead && daysDry >= DIE_AFTER_DRY_DAYS,
     daysLeft: Math.max(0, DIE_AFTER_DRY_DAYS - daysDry),
@@ -610,6 +617,7 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   const bonus = allBuildings(state).some((b) => BUILDING_MAP[b.def].bonus) ? 0.1 : 0;
   coins = round1(coins * (1 + bonus));
   const before = dayStats(state, today).eff;
+  const volBefore = dayVolume(state, today);
   const log = {
     id: nid(state, 'l'), ts: now, day: today, bottleId, bottleName: bottle.name, icon: bottle.icon, color: bottle.color,
     amount, type, eff, coins,
@@ -629,8 +637,24 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   const newRealms = updateRealms(state, now);
   const after = before + eff;
   const newSpecies = Object.values(realms).flatMap((r) => r.newSpecies);
+
+  // too much water: every 100 ml past the daily cap rots one land plant (roots drown);
+  // plants that live in water are not harmed
+  const volAfter = volBefore + amount;
+  const overNow = Math.max(0, volAfter - DAILY_WATER_LIMIT) - Math.max(0, volBefore - DAILY_WATER_LIMIT);
+  const rotted = [];
+  if (overNow > 0) {
+    const land = allPlants(state).filter((p) => !p.rotten && !isAquatic(p.species));
+    let n = Math.ceil(overNow / ROT_EVERY_ML);
+    while (n-- > 0 && land.length) {
+      const p = land.splice(Math.floor(rnd() * land.length), 1)[0];
+      p.dead = true; p.rotten = true; p.diedOn = today; p.rottenOn = today; p.rotCause = 'flood';
+      rotted.push(p);
+    }
+  }
   return {
-    log, coins, bonus, ...realms.town, realms, newRealms, watered, newSpecies,
+    log, coins, bonus, ...realms.town, realms, newRealms, watered, newSpecies, rotted,
+    limit: limitInfo(state, now),
     reachedGoal: before < state.goal && after >= state.goal,
     tier: hydrationTier(state, now),
   };
@@ -640,7 +664,15 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
 function growRealm(state, eff, today, now, rnd) {
   const land = updateLand(state);
 
-  // 0) mounds from an earlier drink are watered now and grow into their plant
+  // 0) a withered plant (not yet rotten) is saved by any drink
+  const revived = [];
+  for (const p of state.plants) {
+    if (!p.dead || p.rotten) continue;
+    p.dead = false; p.diedOn = null;
+    revived.push(p);
+  }
+
+  // mounds from an earlier drink are watered now and grow into their plant
   const revealed = [];
   const newSpecies = [];
   for (const p of state.plants) {
@@ -679,7 +711,24 @@ function growRealm(state, eff, today, now, rnd) {
     sprouts.push(p);
   }
   if (!full) state.sproutProgress = Math.min(state.sproutProgress, SPROUT_EVERY_ML * 2);
-  return { sprouts, revealed, newSpecies, grown: [...grown], full, land, watered: alive.length };
+  return { sprouts, revealed, revived, newSpecies, grown: [...grown], full, land, watered: alive.length };
+}
+
+/* ------------------------------------------------- water intoxication limits */
+const isAquatic = (id) => { const h = PLANT_MAP[id].habitat; return h.includes('water') || h.includes('pond'); };
+export function dayVolume(state, day) {
+  return rootOf(state).logs.reduce((s, l) => s + (l.day === day ? l.amount : 0), 0);
+}
+// today's total of all fluids against the daily cap, and the last hour against what kidneys can clear
+export function limitInfo(state, now, extra = 0) {
+  const root = rootOf(state);
+  const today = dayVolume(root, dayKey(now)) + extra;
+  const hour = root.logs.reduce((s, l) => s + (l.ts > now - 3600e3 && l.ts <= now ? l.amount : 0), 0) + extra;
+  return {
+    today, limit: DAILY_WATER_LIMIT, left: DAILY_WATER_LIMIT - today,
+    warn: today >= DAILY_WATER_LIMIT - LIMIT_WARN_MARGIN, over: today > DAILY_WATER_LIMIT,
+    hour, hourLimit: HOURLY_WATER_LIMIT, fast: hour > HOURLY_WATER_LIMIT,
+  };
 }
 
 /* ------------------------------------------------- "too long without water" */
@@ -779,7 +828,14 @@ export function processDays(state, now) {
         p.dead = true; p.diedOn = next; died.push(p.species); deaths.push(p);
       }
     }
+    // a plant that stayed withered for a whole day (24 h without a drink) rots into humus
+    let rottedN = 0;
+    for (const p of plants) {
+      if (!p.dead || p.rotten || !p.diedOn || dayDiff(p.diedOn, next) < 1) continue;
+      p.rotten = true; p.rottenOn = next; p.rotCause = 'dry'; rottedN++;
+    }
     entry.died = died.length;
+    entry.rotted = rottedN;
     if (died.length) entry.msgs.push('fb_died');
     entry.thirsty = plants.filter((p) => !p.dead && dayDiff(p.lastWatered, next) >= 2).length;
     if (d >= state.startDay) { state.diary[d] = entry; closed.push(entry); }
