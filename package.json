@@ -1,0 +1,12 @@
+{
+  "name": "simple-water-town",
+  "version": "1.0.0",
+  "private": true,
+  "description": "簡單喝水小鎮 Simple Water Town — a minimal black-and-white water-drinking town (mobile PWA)",
+  "type": "module",
+  "scripts": {
+    "start": "python3 -m http.server 8080",
+    "test": "node tests/game.test.mjs"
+  },
+  "license": "MIT"
+}

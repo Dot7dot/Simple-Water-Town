@@ -1,0 +1,933 @@
+// Simple Water Town — app controller: game rules + 2D board + UI.
+import {
+  GRID, TIERS, PLANTS, PLANT_MAP, PLANT_ICONS, BOTTLE_PRESETS, BOTTLE_ICONS,
+  habitatText, REALMS, REALM_MAP, REALM_ORDER, REALM_TIPS, SPROUT_EVERY_ML, PERFECT_MIN, PERFECT_MAX,
+} from './data.js';
+import * as G from './game.js';
+import { t, L, setLang, getLang, fmtTime, fmtDay } from './i18n.js';
+import { Board, preloadIcons, iconURL } from './board.js';
+import { bottleSVG, ICON } from './icons.js';
+import { $, $$, esc, openSheet, openModal, closeAll, confirmBox, toast, confetti, haptic } from './ui.js';
+import { showLoader, hideLoader } from './loader.js';
+
+/* ================================================================ store */
+// Own storage keys so this app never touches Water Town's save on the same github.io domain.
+const KEY = 'simplewatertown.v1';
+const OFFSET_KEY = 'simplewatertown.offset';
+const params = new URLSearchParams(location.search);
+const DEBUG = params.has('debug');
+let offset = 0;
+try { offset = DEBUG ? Number(localStorage.getItem(OFFSET_KEY) || 0) : 0; } catch { offset = 0; }
+const now = () => Date.now() + offset;
+
+let state;
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return G.migrate(JSON.parse(raw));
+  } catch (e) { console.warn('load failed', e); }
+  return null;
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { console.warn('save failed', e); }
+}
+
+/* ================================================================ globals */
+let board;
+let activeTab = 'city';
+let mode = 'view';
+let placing = null;
+let selected = null;
+let lastType = 'water';
+let diaryPane = 'diary';
+let dexRealm = null;
+let calMonth = null;
+
+const today = () => G.dayKey(now());
+const realmId = () => (state.activeRealm && G.unlockedRealms(state).includes(state.activeRealm) ? state.activeRealm : 'town');
+const R = () => G.realmView(state, realmId());
+const habText = (h, realm = realmId()) => L(habitatText(h, realm));
+const plantName = (id) => L(PLANT_MAP[id].name);
+// line-art picture of a plant (or an X when there is no icon yet)
+const plantImg = (id, cls = '') => (iconURL(id) ? `<img class="pi ${cls}" src="${iconURL(id)}" alt="" />` : `<span class="pi px ${cls}" aria-hidden="true">${ICON.x}</span>`);
+const REALM_ICON = { town: 'clover', forest: 'monstera', sea: 'kelp' };
+const realmImg = (id) => `<img class="ri" src="assets/plants/${REALM_ICON[id]}.png" alt="" />`;
+const TIER_ICON = { dry: 'cactus', low: '_sprout', good: 'clover', lush: 'waterlily' };
+const tierImg = (k) => `<img class="ri" src="assets/plants/${TIER_ICON[k]}.png" alt="" />`;
+
+/* ================================================================ start */
+export async function startApp() {
+  state = load();
+  if (!state) state = G.createInitialState(now(), getLang());
+  setLang(state.lang);
+  const res = G.processDays(state, now());
+  save();
+  await preloadIcons();
+
+  $('#app').hidden = false;
+  board = new Board($('#cityCanvas'), { onTap, insets: boardInsets });
+  renderStatic();
+  bindStatic();
+  renderAll();
+
+  window.addEventListener('wt:ready', () => {
+    board.resize();
+    if (res.deaths.length) toast(t('plantsDied', { n: res.deaths.length }), { icon: ICON.warnSmall, warn: true, ms: 4000 });
+    if (!state.welcomed) showWelcome();
+    else if (!maybeMorningReview()) maybeRealmIntro();
+  }, { once: true });
+
+  setInterval(checkDay, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDay(); });
+}
+
+// keep the board clear of the info card at the top and the drink button at the bottom
+function boardInsets() {
+  const view = $('#view-city').getBoundingClientRect();
+  const hud = $('#hud').getBoundingClientRect();
+  const btn = $('#drinkBtn').getBoundingClientRect();
+  return { top: Math.max(0, hud.bottom - view.top), bottom: Math.max(90, view.bottom - (btn.top || view.bottom - 90)) };
+}
+
+function checkDay() {
+  renderThirstIcon();
+  if (today() === state.lastProcessed) { board.sync(R(), now()); renderThirst(); return; }
+  const r = G.processDays(state, now());
+  save();
+  renderAll();
+  if (r.deaths.length) toast(t('plantsDied', { n: r.deaths.length }), { icon: ICON.warnSmall, warn: true, ms: 4000 });
+  maybeMorningReview();
+}
+
+/* ================================================================ static UI */
+function renderStatic() {
+  $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  $('#langBtn').textContent = getLang() === 'zh' ? 'EN' : '中';
+  $('#settingsBtn').innerHTML = ICON.gear;
+  $('#settingsBtn').setAttribute('aria-label', t('settings'));
+  const tabs = { city: ICON.city, diary: ICON.book };
+  $$('.tab').forEach((b) => {
+    const k = b.dataset.tab;
+    const dot = b.querySelector('.tab-dot');
+    b.innerHTML = `${tabs[k]}<span>${t('tab' + k[0].toUpperCase() + k.slice(1))}</span>`;
+    if (dot) b.appendChild(dot);
+  });
+  $('#cameraBtn').innerHTML = ICON.camera; $('#cameraBtn').setAttribute('aria-label', t('camera'));
+  $('#drinkBtn').innerHTML = `${ICON.dropLine}<span>${t('drink')}</span>`;
+}
+
+function bindStatic() {
+  $('#tabbar').addEventListener('click', (e) => { const b = e.target.closest('.tab'); if (b) switchTab(b.dataset.tab); });
+  $('#langBtn').addEventListener('click', () => changeLang(getLang() === 'zh' ? 'en' : 'zh'));
+  $('#settingsBtn').addEventListener('click', openSettings);
+  $('#drinkBtn').addEventListener('click', () => { haptic(); openDrink(); });
+  $('#cameraBtn').addEventListener('click', takePhoto);
+  $('#drinkNudge').addEventListener('click', () => { haptic(); openDrink(); });
+  $('#hudCard').addEventListener('click', (e) => { const b = e.target.closest('[data-realm]'); if (b) onRealmArrow(b.dataset.realm); });
+  $('#view-diary').addEventListener('click', onDiaryClick);
+  $('#infoCard').addEventListener('click', onInfoClick);
+  $('#placeBar').addEventListener('click', onPlaceBarClick);
+}
+
+function switchTab(tab) {
+  if (mode === 'place' && tab !== 'city') exitPlace();
+  activeTab = tab;
+  $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
+  if (tab === 'diary') { renderDiary(); markReviewSeen(); }
+  if (tab === 'city') board.resize();
+  else deselect();
+}
+
+function changeLang(lang) {
+  setLang(lang);
+  state.lang = lang;
+  save();
+  renderStatic();
+  renderAll();
+  if (selected) renderInfo();
+  if (placing) renderPlaceBar();
+}
+
+function renderAll() {
+  renderHUD();
+  renderThirst();
+  renderThirstIcon();
+  board.sync(R(), now());
+  board.layout();
+  $('#diaryDot').hidden = !hasUnseenReview();
+  if (activeTab === 'diary') renderDiary();
+}
+
+function renderHUD() {
+  const st = G.dayStats(state, today());
+  const ratio = st.eff / state.goal;
+  const tier = G.hydrationTier(state, now());
+  const scale = 1.6;
+  const fill = Math.min(1, ratio / scale) * 100;
+  const sprout = Math.min(1, R().sproutProgress / SPROUT_EVERY_ML) * 100;
+  const rid = realmId();
+  const hint = rid === 'town' ? t('tierHint_' + tier) : L(REALM_TIPS[rid][tier]);
+  $('#hudCard').innerHTML = `
+    ${realmArrowsHTML()}
+    <div>
+      <div class="hud-today">${t('today')} · ${t('goal')} ${state.goal} ml</div>
+      <div class="hud-amount">${Math.round(st.eff)} <small>/ ${state.goal} ml</small></div>
+    </div>
+    <div class="tier-chip" title="${esc(t('hydration'))}">${tierImg(tier)} ${esc(L(TIERS[tier].name))}</div>
+    <div class="liquid" aria-label="${Math.round(ratio * 100)}%">
+      <div class="liquid-perfect" style="left:${(PERFECT_MIN / scale) * 100}%;width:${((PERFECT_MAX - PERFECT_MIN) / scale) * 100}%"></div>
+      <div class="liquid-fill" style="width:${fill}%"></div>
+      <div class="liquid-label">${Math.round(ratio * 100)}%</div>
+    </div>
+    <div class="hud-sub"><span>${esc(hint)}</span>
+      <span class="hud-sprout"><img class="ri" src="assets/plants/_sprout.png" alt="" /><span class="mini-bar"><i style="width:${sprout}%"></i></span></span></div>
+    ${landHUD()}`;
+  requestAnimationFrame(() => board.layout());
+}
+
+function landHUD() {
+  const lp = G.landProgress(R());
+  const size = `${lp.size.w}×${lp.size.h}`;
+  const rm = REALM_MAP[realmId()];
+  const tag = `<b class="realm-tag">${realmImg(rm.id)} ${esc(L(rm.short))}</b>`;
+  if (lp.done) return `<div class="hud-land"><span>${tag} ${esc(t('landDone', { size }))}</span></div>`;
+  return `<div class="hud-land"><span>${tag} ${esc(t('landLine', { size, n: Math.ceil(lp.remaining) }))}</span>
+    <span class="mini-bar land"><i style="width:${lp.frac * 100}%"></i></span></div>`;
+}
+
+/* ---------------------------------------------------------------- realms (領地) */
+function realmArrowsHTML() {
+  const i = REALM_ORDER.indexOf(realmId());
+  const open = G.unlockedRealms(state);
+  const btn = (id, dir) => {
+    if (!id) return '';
+    const ok = open.includes(id);
+    return `<button class="realm-arrow ${dir}${ok ? '' : ' locked'}" data-realm="${id}" aria-label="${esc(L(REALM_MAP[id].name))}">
+      ${dir === 'left' ? ICON.chevL : ''}${ok ? realmImg(id) : ICON.lock}${dir === 'right' ? ICON.chevR : ''}</button>`;
+  };
+  return btn(REALM_ORDER[i - 1], 'left') + btn(REALM_ORDER[i + 1], 'right');
+}
+
+function onRealmArrow(id) {
+  if (G.unlockedRealms(state).includes(id)) { switchRealm(id); return; }
+  const req = G.realmRequirement(state, id);
+  toast(t('realmLocked', {
+    prev: L(REALM_MAP[req.prev].name), name: L(REALM_MAP[id].name),
+    need: `${req.need.w}×${req.need.h}`, size: `${req.size.w}×${req.size.h}`,
+  }), { icon: ICON.lock, ms: 3600 });
+}
+
+function switchRealm(id) {
+  if (mode === 'place') exitPlace();
+  deselect();
+  state.activeRealm = id;
+  save();
+  haptic(15);
+  renderAll();
+  const rm = REALM_MAP[id];
+  const el = $('#realmTitle');
+  el.innerHTML = `${realmImg(id)}<span>${esc(L(rm.name))}</span>`;
+  el.hidden = false;
+  el.classList.remove('animate__fadeOut'); el.classList.add('animate__animated', 'animate__zoomIn');
+  clearTimeout(switchRealm.timer);
+  switchRealm.timer = setTimeout(() => {
+    el.classList.remove('animate__zoomIn'); el.classList.add('animate__fadeOut');
+    setTimeout(() => { el.hidden = true; }, 600);
+  }, 1300);
+}
+
+function maybeRealmIntro() {
+  state.realmIntroSeen ||= {};
+  const id = G.unlockedRealms(state).find((r) => r !== 'town' && !state.realmIntroSeen[r]);
+  if (!id) return false;
+  const rm = REALM_MAP[id];
+  const m = openModal(`
+    <div class="realm-intro">
+      <img class="ri-big animate__animated animate__tada" src="assets/plants/${REALM_ICON[id]}.png" alt="" />
+      <div class="ri-kicker">${t('realmNew')}</div>
+      <h2>${esc(L(rm.name))}</h2>
+      <p>${esc(L(rm.desc))}</p>
+      <p class="note" style="text-align:left">${esc(t('realmIntroHow'))}</p>
+    </div>
+    <div class="row"><button class="btn ghost block" data-close>${t('later')}</button>
+    <button class="btn block" data-a="go">${t('realmGo')}</button></div>`, { onClose: () => { state.realmIntroSeen[id] = true; save(); setTimeout(maybeRealmIntro, 300); } });
+  m.el.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-a="go"]')) return;
+    m.close();
+    switchTab('city');
+    switchRealm(id);
+  });
+  return true;
+}
+
+/* ---------------------------------------------------------------- too long without water */
+function fmtDuration(ms) {
+  const h = Math.floor(ms / 3600e3); const m = Math.floor((ms % 3600e3) / 60e3);
+  return m ? t('durHM', { h, m }) : t('durH', { h });
+}
+let iconWasThirsty = null;
+function renderThirstIcon() {
+  const info = G.thirstInfo(state, now());
+  const on = info.overdue;
+  document.body.classList.toggle('thirsty-mode', on);
+  const nudge = $('#drinkNudge');
+  nudge.hidden = !on;
+  if (on) nudge.innerHTML = `<img src="icons/icon-thirsty.svg" alt="" />${esc(t('nudge', { t: fmtDuration(info.since) }))}`;
+  document.title = on ? `${t('titleThirsty')} · ${t('appName')}` : t('appName');
+  if (iconWasThirsty === on) return;
+  iconWasThirsty = on;
+  const fav = $('#favicon');
+  if (fav) fav.href = on ? 'icons/icon-thirsty.svg' : 'icons/icon.svg';
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', on ? '#ffd84d' : '#ffffff');
+  try {
+    if (on && navigator.setAppBadge) navigator.setAppBadge().catch(() => {});
+    if (!on && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
+  } catch { /* not supported */ }
+}
+
+function renderThirst() {
+  const n = R().plants.filter((p) => !p.stored && G.plantStatus(R(), p, now()).warn).length;
+  const el = $('#thirstBanner');
+  el.hidden = n === 0;
+  if (n) el.innerHTML = `<span class="bang">!</span>${esc(t('plantsThirsty', { n }))}`;
+}
+
+/* ================================================================ drinking */
+function openDrink() {
+  if (mode === 'place') exitPlace();
+  if (!state.bottles.length) { openNoBottle(); return; }
+  let type = lastType;
+  let bid = state.bottles.some((b) => b.id === state.lastBottleId) ? state.lastBottleId : state.bottles[0].id;
+  const sheet = openSheet(`
+    <div class="sheet-head"><h2>${t('chooseBottle')}</h2>
+      <button class="btn ghost sm" data-act="manage">${ICON.edit}${t('manageBottles')}</button></div>
+    <div class="seg type" id="typeSeg">
+      <button data-v="water">${ICON.dropLine}${t('typeWater')}</button>
+      <button data-v="drink">${bottleSVG('cup', null, 22)}${t('typeDrink')}</button>
+    </div>
+    <p class="note" id="halfNote">${t('drinkHalf')}</p>
+    <div class="bottle-grid" id="bottleGrid"></div>
+    <button class="btn block big" id="gulpBtn"></button>`);
+  let managing = false;
+  const render = () => {
+    $$('#typeSeg button', sheet.el).forEach((b) => b.classList.toggle('on', b.dataset.v === type));
+    $('#halfNote', sheet.el).style.visibility = type === 'drink' ? 'visible' : 'hidden';
+    $('#bottleGrid', sheet.el).innerHTML = state.bottles.map((b) => `
+      <button class="bottle-card ${b.id === bid ? 'on' : ''}" data-bid="${b.id}">
+        ${managing ? `<span class="edit-dot" data-edit="${b.id}">${ICON.edit}</span>` : ''}
+        ${bottleSVG(b.icon, null, 52)}
+        <span class="bn">${esc(b.name)}</span><span class="bc">${b.capacity} ml</span>
+      </button>`).join('') + `<button class="bottle-card add" data-act="add">${ICON.plus}<span class="bn">${t('addBottle')}</span></button>`;
+    const b = state.bottles.find((x) => x.id === bid);
+    $('#gulpBtn', sheet.el).textContent = b ? `${t('confirmDrink')} ${b.capacity} ml` : t('confirmDrink');
+  };
+  sheet.el.addEventListener('click', (e) => {
+    const tb = e.target.closest('#typeSeg button');
+    if (tb) { type = tb.dataset.v; haptic(8); render(); return; }
+    const ed = e.target.closest('[data-edit]');
+    if (ed) { const b = state.bottles.find((x) => x.id === ed.dataset.edit); openBottleEditor(b, () => { if (!state.bottles.some((x) => x.id === bid)) bid = state.bottles[0]?.id; if (!state.bottles.length) sheet.close(); else render(); }); return; }
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'manage') { managing = !managing; render(); return; }
+    if (act === 'add') { openBottleEditor(null, (nb) => { if (nb) bid = nb.id; render(); }); return; }
+    const card = e.target.closest('[data-bid]');
+    if (card) { bid = card.dataset.bid; haptic(8); render(); return; }
+    if (e.target.closest('#gulpBtn')) { sheet.close(); doDrink(bid, type); }
+  });
+  render();
+}
+
+function doDrink(bid, type) {
+  if (mode === 'place') exitPlace();
+  deselect();
+  switchTab('city');
+  const res = G.drink(state, bid, type, now());
+  if (!res) return;
+  lastType = type;
+  state.lastBottleId = bid;
+  save();
+  haptic(30);
+  board.sync(R(), now());
+  board.rain(Math.min(2, res.log.amount / 500) * (type === 'drink' ? 0.6 : 1));
+  renderHUD();
+  renderThirst();
+  renderThirstIcon();
+  toast(t('wateredAll', { n: res.watered }), { icon: type === 'drink' ? bottleSVG('cup', null, 22) : ICON.dropLine });
+  setTimeout(() => {
+    board.sync(R(), now());
+    const cur = res.realms[realmId()] || res;
+    cur.sprouts.forEach((p, i) => setTimeout(() => {
+      board.sparkle(p.id);
+      toast(t('newSprout', { name: plantName(p.species) }), { icon: plantImg(p.species, 'ti-img') });
+    }, i * 450));
+    if (cur.land) {
+      confetti(60);
+      toast(t('landUnlocked', { n: cur.land.cells, size: `${G.landProgress(R()).size.w}×${G.landProgress(R()).size.h}` }), { icon: ICON.grid, ms: 4200 });
+      haptic(60);
+      board.layout();
+    } else if (cur.full) toast(t('cityFull'), { icon: ICON.grid, warn: true, ms: 3500 });
+    const others = Object.entries(res.realms).filter(([id]) => id !== realmId());
+    const parts = others.map(([id, r]) => {
+      const bits = [];
+      if (r.sprouts.length) bits.push(t('otherSprouts', { n: r.sprouts.length }));
+      if (r.land) bits.push(t('otherLand'));
+      return bits.length ? `${L(REALM_MAP[id].short)} ${bits.join('、')}` : '';
+    }).filter(Boolean);
+    if (parts.length) setTimeout(() => toast(parts.join(' · '), { icon: ICON.grid, ms: 3200 }), cur.sprouts.length * 450 + 300);
+    if (res.reachedGoal) { confetti(); toast(t('goalReached'), { icon: ICON.star, ms: 3500 }); }
+    if (res.newRealms.length) setTimeout(() => { renderHUD(); maybeRealmIntro(); }, 1600);
+  }, 900);
+}
+
+function openNoBottle() {
+  const m = openModal(`
+    <div class="welcome-art">${bottleSVG('flask', null, 60)}${bottleSVG('sport', null, 60)}${bottleSVG('jug', null, 60)}</div>
+    <h2 style="text-align:center">${t('noBottleTitle')}</h2>
+    <p style="text-align:center">${t('noBottleText')}</p>
+    <button class="btn block" data-a="add">${ICON.plus}${t('addBottle')}</button>`);
+  m.el.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-a]')) return;
+    m.close();
+    openBottleEditor(null, (b) => { if (b) setTimeout(openDrink, 250); });
+  });
+}
+
+function openBottleEditor(bottle, after) {
+  const editing = !!bottle;
+  let form = bottle ? { ...bottle } : { name: L(BOTTLE_PRESETS[0].name), capacity: 500, icon: 'flask', preset: 'small' };
+  const sheet = openSheet(`
+    <div class="sheet-head"><h2>${editing ? t('editBottle') : t('addBottle')}</h2>
+      <button class="icon-btn" data-close aria-label="${t('close')}">${ICON.close}</button></div>
+    <div class="stack">
+      ${editing ? '' : `<div class="field"><label>${t('presets')}</label><div class="preset-row" id="presetRow">
+        ${BOTTLE_PRESETS.map((p) => `<button class="preset" data-preset="${p.key}">${bottleSVG(p.icon, null, 46)}<span>${esc(L(p.name))}</span><small>${p.capacity} ml</small></button>`).join('')}
+      </div></div>`}
+      <div class="field"><label for="bName">${t('bottleName')}</label><input class="input" id="bName" maxlength="20" /></div>
+      <div class="field"><label for="bCap">${t('bottleCapacity')}</label><input class="input" id="bCap" type="number" inputmode="numeric" min="50" max="5000" step="10" /></div>
+      <div class="field"><label>${t('bottleIcon')}</label><div class="icon-row" id="iconRow"></div></div>
+      <div class="row">
+        ${editing ? `<button class="btn ghost sm danger" data-a="del">${ICON.trash}${t('delete')}</button>` : ''}
+        <span style="flex:1"></span>
+        <button class="btn ghost sm" data-close>${t('cancel')}</button>
+        <button class="btn sm" data-a="save">${t('save')}</button>
+      </div>
+    </div>`);
+  const el = sheet.el;
+  const render = () => {
+    $('#bName', el).value = form.name;
+    $('#bCap', el).value = form.capacity;
+    $$('#presetRow .preset', el).forEach((b) => b.classList.toggle('on', b.dataset.preset === form.preset));
+    $('#iconRow', el).innerHTML = BOTTLE_ICONS.map((i) => `<button class="icon-opt ${i === form.icon ? 'on' : ''}" data-icon="${i}">${bottleSVG(i, null, 38)}</button>`).join('');
+  };
+  const readInputs = () => { form.name = $('#bName', el).value; form.capacity = Number($('#bCap', el).value) || form.capacity; };
+  el.addEventListener('click', async (e) => {
+    const pr = e.target.closest('[data-preset]');
+    if (pr) { const p = BOTTLE_PRESETS.find((x) => x.key === pr.dataset.preset); form = { name: L(p.name), capacity: p.capacity, icon: p.icon, preset: p.key }; render(); return; }
+    const ic = e.target.closest('[data-icon]');
+    if (ic) { readInputs(); form.icon = ic.dataset.icon; form.preset = null; render(); return; }
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'save') {
+      readInputs();
+      if (!form.name.trim()) { $('#bName', el).focus(); return; }
+      const b = editing ? G.updateBottle(state, bottle.id, form) : G.addBottle(state, form);
+      save();
+      sheet.close();
+      after && after(b);
+    }
+    if (a === 'del') {
+      if (await confirmBox(t('deleteBottleQ'), { danger: true, okText: t('delete') })) {
+        G.deleteBottle(state, bottle.id); save(); sheet.close(); after && after(null);
+      }
+    }
+  });
+  render();
+}
+
+/* ================================================================ board interaction */
+function onTap(pick) {
+  if (mode === 'place') { placeTap(pick); return; }
+  if (pick.kind === 'plant') { haptic(8); selectPlant(pick.id); return; }
+  deselect();
+  if (pick.locked) {
+    const lp = G.landProgress(R());
+    if (!lp.done) toast(t('landLocked', { n: Math.ceil(lp.remaining) }), { icon: ICON.lock });
+  }
+}
+
+function selectPlant(id) {
+  selected = id;
+  board.select(id);
+  renderInfo();
+}
+function deselect() {
+  selected = null;
+  board?.select(null);
+  $('#infoCard').hidden = true;
+  $('#drinkBtn').hidden = mode === 'place';
+}
+
+function renderInfo() {
+  const card = $('#infoCard');
+  const p = selected && R().plants.find((x) => x.id === selected);
+  if (!p) { deselect(); return; }
+  const sp = PLANT_MAP[p.species];
+  const st = G.plantStatus(R(), p, now());
+  const lines = [];
+  if (p.dead) lines.push(`<span class="pill red">${t('deadInfo')}</span>`);
+  else if (st.daysDry === 0) lines.push(`<span class="pill">${t('wateredToday')}</span>`);
+  else lines.push(`<span class="pill ${st.warn ? 'red' : ''}">${t('daysDry', { n: st.daysDry })}</span>`);
+  if (!p.dead && st.urgent) lines.push(`<span class="pill red">${t('dieToday')}</span>`);
+  else if (!p.dead && st.warn) lines.push(`<span class="pill red">${t('dieWarn', { n: st.daysLeft + 1 })}</span>`);
+  if (!p.dead) {
+    lines.push(`<span class="pill">${t('leaves')} ${p.leaves}</span>`);
+    lines.push(`<span class="pill">${t('perfectDays')} ${p.perfectDays}</span>`);
+  }
+  lines.push(`<span class="pill">${sp.size}×${sp.size}</span>`);
+  card.innerHTML = `
+    <div class="info-head"><div class="info-pic">${plantImg(p.species)}</div>
+      <div><div class="info-title">${esc(plantName(p.species))}</div>
+      <div class="info-sub">${t('stage_' + st.stage)} · ${esc(sp.habitat.map((h) => habText(h)).join(' / '))}</div></div>
+      <button class="icon-btn info-close" data-i="close" aria-label="${t('close')}">${ICON.close}</button></div>
+    <div class="info-lines">${lines.join('')}</div>
+    <div class="info-actions">
+      ${p.dead ? `<button class="btn sm danger" data-i="remove">${ICON.trash}${t('remove')}</button>` : `
+        <button class="btn sm" data-i="move">${ICON.move}${t('move')}</button>
+        <button class="btn ghost sm" data-i="remove">${ICON.trash}${t('remove')}</button>`}
+    </div>`;
+  if (card.hidden) { card.hidden = false; card.classList.remove('animate__fadeInUp'); void card.offsetWidth; card.classList.add('animate__animated', 'animate__fadeInUp', 'animate__faster'); }
+  $('#drinkBtn').hidden = true;
+}
+
+async function onInfoClick(e) {
+  const a = e.target.closest('[data-i]')?.dataset.i;
+  if (!a || !selected) return;
+  const id = selected;
+  if (a === 'close') { deselect(); return; }
+  const p = R().plants.find((x) => x.id === id);
+  if (a === 'move') startPlacing(id);
+  if (a === 'remove') {
+    if (await confirmBox(p.dead ? t('removeDeadQ') : t('removePlantQ'), { danger: true, okText: t('remove') })) {
+      G.removePlant(R(), id); save(); deselect(); renderAll();
+    }
+  }
+}
+
+/* ---------------------------------------------------------------- moving plants */
+function startPlacing(id) {
+  closeAll();
+  deselect();
+  if (activeTab !== 'city') switchTab('city');
+  mode = 'place';
+  const plant = R().plants.find((p) => p.id === id);
+  placing = { id, size: PLANT_MAP[plant.species].size, spot: null, valid: false };
+  const spots = G.validPlantSpots(R(), plant.species, id);
+  board.showSpots(spots, placing.size);
+  $('#drinkBtn').hidden = true;
+  renderPlaceBar();
+  if (!spots.length) toast(t('notPlaceable'), { icon: ICON.x, warn: true });
+}
+
+function placeTap(pick) {
+  if (!pick.cell) return;
+  const size = placing.size;
+  let { x, z } = pick.cell;
+  if (size === 2 && !pick.mark && pick.point) { x = Math.round(pick.point.x + GRID / 2 - 1); z = Math.round(pick.point.z + GRID / 2 - 1); }
+  x = Math.max(0, Math.min(GRID - size, x)); z = Math.max(0, Math.min(GRID - size, z));
+  const spot = { x, z };
+  const same = placing.spot && placing.spot.x === x && placing.spot.z === z;
+  if (same && placing.valid) { confirmPlace(); return; }
+  const plant = R().plants.find((p) => p.id === placing.id);
+  placing.spot = spot;
+  placing.valid = G.canPlacePlant(R(), plant.species, spot, placing.id);
+  haptic(placing.valid ? 8 : 25);
+  board.setGhost({ type: 'plant', plant }, spot, placing.valid);
+  renderPlaceBar();
+}
+
+function invalidReason(spot) {
+  const info = G.cellInfo(R(), spot.x, spot.z);
+  if (!info.unlocked) return t('reasonLocked');
+  if (info.plant && info.plant.id !== placing.id) return t('reasonOccupied');
+  return t('reasonHabitat');
+}
+
+function renderPlaceBar() {
+  const bar = $('#placeBar');
+  if (!placing) { bar.hidden = true; return; }
+  let hint = t('placing');
+  if (placing.spot && !placing.valid) hint = `<span class="warn-text">${esc(t('invalidSpot', { reason: invalidReason(placing.spot) }))}</span>`;
+  bar.innerHTML = `
+    <div class="hint">${hint}</div>
+    <button class="btn ghost round" data-p="cancel" aria-label="${t('cancel')}">${ICON.close}</button>
+    <button class="btn round" data-p="ok" aria-label="${t('place')}" ${placing.valid ? '' : 'disabled'}>${ICON.check}</button>`;
+  if (bar.hidden) { bar.hidden = false; bar.classList.add('animate__animated', 'animate__fadeInUp', 'animate__faster'); }
+}
+
+function onPlaceBarClick(e) {
+  const a = e.target.closest('[data-p]')?.dataset.p;
+  if (a === 'cancel') exitPlace();
+  if (a === 'ok' && placing?.valid) confirmPlace();
+}
+
+function confirmPlace() {
+  const ok = G.movePlant(R(), placing.id, placing.spot);
+  const id = placing.id;
+  save();
+  exitPlace();
+  renderAll();
+  if (ok) { board.sparkle(id); haptic(20); }
+}
+
+function exitPlace() {
+  mode = 'view';
+  placing = null;
+  board.clearOverlay();
+  $('#placeBar').hidden = true;
+  $('#drinkBtn').hidden = false;
+}
+
+/* ================================================================ diary */
+function yesterdayEntry() { return state.diary[G.addDays(today(), -1)] || null; }
+function hasUnseenReview() { return !!yesterdayEntry() && state.seenReview !== today(); }
+function markReviewSeen() {
+  if (state.seenReview !== today()) { state.seenReview = today(); save(); }
+  $('#diaryDot').hidden = true;
+}
+
+function starsHTML(n) { return `<span class="stars">${'★'.repeat(n)}<span class="off">${'☆'.repeat(5 - n)}</span></span>`; }
+function entryTexts(e) {
+  return { msgs: e.msgs.map((k) => t(k)), tips: e.tips.map((k) => t(k, { n: e.streak || 0 })) };
+}
+
+function coverHTML() {
+  const y = yesterdayEntry();
+  const tk = today();
+  if (!y) {
+    return `<div class="card cover">
+      <div class="cover-top"><span class="cover-label">${t('diaryTitle')}</span><span class="cover-date">${fmtDay(tk)}</span></div>
+      <p class="cover-text">${t('noYesterday')}</p>
+      <div class="cover-tips"><div class="cover-tip">${t('todayGoalLine', { g: state.goal })}</div></div>
+    </div>`;
+  }
+  const tx = entryTexts(y);
+  return `<div class="card cover">
+    <div class="cover-top"><span class="cover-label">${t('yesterdayReview')}</span><span class="cover-date">${fmtDay(y.day)}</span></div>
+    <div class="cover-body">
+      <div class="score-ring" style="--p:${y.score}"><div><b>${y.score}</b><small>${t('scoreLabel')}</small></div></div>
+      <div class="cover-text">${starsHTML(y.stars)}<div class="cover-msg">${esc(tx.msgs.join(' '))}</div></div>
+    </div>
+    <div class="cover-stats">
+      <span>${Math.round(y.eff)} / ${y.goal} ml</span>
+      <span>${t('times', { n: y.count })}</span>
+      ${y.drink ? `<span>${t('beverage')} ${y.drink} ml</span>` : ''}
+      ${y.died ? `<span>${t('witheredN', { n: y.died })}</span>` : ''}
+    </div>
+    <div class="cover-tips">
+      ${tx.tips.map((s) => `<div class="cover-tip">${esc(s)}</div>`).join('')}
+      <div class="cover-tip">${t('todayGoalLine', { g: state.goal })}</div>
+    </div>
+  </div>`;
+}
+
+function logItemHTML(l, deletable) {
+  return `<div class="log-item">
+    <span class="lt">${fmtTime(l.ts)}</span>
+    ${bottleSVG(l.icon || 'flask', null, 32)}
+    <span class="lm"><b>${l.amount} ml</b><small>${esc(l.bottleName || '')} <span class="tag ${l.type}">${l.type === 'drink' ? t('beverage') : t('water')}</span></small></span>
+    ${deletable ? `<button class="del" data-del="${l.id}" aria-label="${t('delete')}">${ICON.trash}</button>` : ''}
+  </div>`;
+}
+
+function calendarHTML() {
+  const tk = today();
+  if (!calMonth) { const [y, m] = tk.split('-').map(Number); calMonth = { y, m }; }
+  const { y, m } = calMonth;
+  const first = new Date(y, m - 1, 1).getDay();
+  const days = new Date(y, m, 0).getDate();
+  let cells = t('weekdays').map((d) => `<div class="cal-wd">${d}</div>`).join('');
+  for (let i = 0; i < first; i++) cells += '<div></div>';
+  for (let d = 1; d <= days; d++) {
+    const key = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const e = state.diary[key];
+    let cls = 'cal-day'; let inner = `${d}`;
+    if (e) { cls += ` has s${e.stars}`; inner = `${d}<span class="cs">${e.stars ? '★'.repeat(Math.min(e.stars, 3)) : '·'}</span>`; }
+    if (key === tk) {
+      const st = G.dayStats(state, tk);
+      cls += ' today has';
+      inner = `${d}<span class="cs">${st.count ? Math.round(st.ratio * 100) + '%' : '·'}</span>`;
+    }
+    cells += `<button class="${cls}" ${e || key === tk ? `data-day="${key}"` : 'disabled'}>${inner}</button>`;
+  }
+  return `<div class="card">
+    <div class="cal-head"><button class="icon-btn" data-cal="-1" aria-label="prev">${ICON.chevL}</button>
+      <b>${t('monthFmt', { y, m })}</b>
+      <button class="icon-btn" data-cal="1" aria-label="next">${ICON.chevR}</button></div>
+    <div class="cal-grid">${cells}</div>
+  </div>`;
+}
+
+function dexHTML() {
+  dexRealm ||= realmId();
+  const open = G.unlockedRealms(state);
+  const list = PLANTS.filter((x) => (x.realm || 'town') === dexRealm);
+  const disc = state.discovered.plants;
+  const got = list.filter((x) => disc[x.id]).length;
+  return `
+    <div class="seg realm-seg">
+      ${REALMS.map((r) => `<button data-dexrealm="${r.id}" class="${dexRealm === r.id ? 'on' : ''}">${open.includes(r.id) ? realmImg(r.id) : ICON.lock}${esc(L(r.short))}</button>`).join('')}
+    </div>
+    <div class="card">
+      <h3>${t('plantDex')} · ${t('collected', { a: got, b: list.length })}</h3>
+      <div class="dex-progress"><i style="width:${(got / list.length) * 100}%"></i></div>
+      <div class="dex-grid">
+        ${list.map((x) => {
+          const known = !!disc[x.id];
+          return `<button class="dex-item ${known ? '' : 'locked'}" data-dexid="${x.id}">${plantImg(x.id)}<span class="dn">${esc(known ? L(x.name) : t('unknown'))}</span></button>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function renderDiary() {
+  const st = G.dayStats(state, today());
+  const logs = [...st.logs].reverse();
+  $('#view-diary').innerHTML = `
+    <div class="page">
+      <div class="seg" id="diarySeg">
+        <button data-pane="diary" class="${diaryPane === 'diary' ? 'on' : ''}">${ICON.book}${t('diaryTab')}</button>
+        <button data-pane="dex" class="${diaryPane === 'dex' ? 'on' : ''}">${ICON.leaf}${t('dexTab')}</button>
+      </div>
+      ${diaryPane === 'diary' ? `
+        ${coverHTML()}
+        <div class="card">
+          <h3>${t('todayRecord')}</h3>
+          <div class="row wrap">
+            <span class="pill">${t('total')} ${st.water + st.drink} ml</span>
+            <span class="pill">${t('water')} ${st.water} ml</span>
+            <span class="pill">${t('beverage')} ${st.drink} ml</span>
+          </div>
+          <div class="log-list">${logs.length ? logs.map((l) => logItemHTML(l, true)).join('') : `<div class="empty">${t('noRecordToday')}</div>`}</div>
+        </div>
+        ${calendarHTML()}` : dexHTML()}
+    </div>`;
+}
+
+async function onDiaryClick(e) {
+  const pane = e.target.closest('[data-pane]');
+  if (pane) { diaryPane = pane.dataset.pane; renderDiary(); return; }
+  const dr = e.target.closest('[data-dexrealm]');
+  if (dr) { dexRealm = dr.dataset.dexrealm; renderDiary(); return; }
+  const cal = e.target.closest('[data-cal]');
+  if (cal) {
+    let { y, m } = calMonth; m += Number(cal.dataset.cal);
+    if (m < 1) { m = 12; y -= 1; } if (m > 12) { m = 1; y += 1; }
+    calMonth = { y, m }; renderDiary(); return;
+  }
+  const del = e.target.closest('[data-del]');
+  if (del) {
+    if (await confirmBox(t('deleteLogQ'), { danger: true, okText: t('delete') })) {
+      G.deleteLog(state, del.dataset.del, now()); save(); renderAll();
+    }
+    return;
+  }
+  const day = e.target.closest('[data-day]');
+  if (day) { openDayDetail(day.dataset.day); return; }
+  const di = e.target.closest('[data-dexid]');
+  if (di) openDexDetail(di.dataset.dexid);
+}
+
+function openDayDetail(day) {
+  const e = state.diary[day];
+  const st = G.dayStats(state, day);
+  const tx = e ? entryTexts(e) : null;
+  openModal(`
+    <h2>${t('dayDetail', { d: fmtDay(day) })}</h2>
+    ${e ? `<div class="row" style="margin-bottom:10px"><div class="score-ring small" style="--p:${e.score}"><div><b>${e.score}</b><small>${t('scoreLabel')}</small></div></div>
+      <div><div>${starsHTML(e.stars)}</div><div class="cover-msg">${esc(tx.msgs.join(' '))}</div></div></div>
+      ${tx.tips.map((s) => `<p class="tip-line">${esc(s)}</p>`).join('')}` : ''}
+    <div class="row wrap"><span class="pill">${Math.round(st.eff)} / ${state.goal} ml</span><span class="pill">${t('times', { n: st.count })}</span></div>
+    <div class="log-list">${st.logs.length ? st.logs.map((l) => logItemHTML(l, false)).join('') : `<div class="empty">${t('noRecordToday')}</div>`}</div>
+    <div class="row end" style="margin-top:14px"><button class="btn sm" data-close>${t('close')}</button></div>`);
+}
+
+function openDexDetail(id) {
+  const x = PLANT_MAP[id];
+  const disc = state.discovered.plants[id];
+  const realm = x.realm || 'town';
+  const rows = [
+    [t('realmLabel'), L(REALM_MAP[realm].name)],
+    [t('habitat'), x.habitat.map((h) => habText(h, realm)).join('、')],
+    [t('tiersLabel'), x.tiers.map((k) => L(TIERS[k].name)).join(' / ')],
+    [t('size'), `${x.size}×${x.size}`],
+  ];
+  const feats = [x.bloom ? t('canBloom') : '', x.fruit ? t('canFruit') : ''].filter(Boolean).join(' / ');
+  if (feats) rows.push([t('growth'), feats]);
+  if (disc) rows.push([t('inCityLabel'), t('inCity', { n: G.allPlants(state).filter((p) => p.species === id && !p.dead).length })]);
+  rows.push([t('dateLabel'), disc ? t('discoveredOn', { d: fmtDay(disc) }) : t('notDiscovered')]);
+  openModal(`
+    <div class="dex-detail ${disc ? '' : 'locked'}">
+      <div class="dex-pic">${plantImg(id)}</div>
+      <h2>${esc(disc ? L(x.name) : t('unknown'))}</h2>
+      <p>${esc(disc ? L(x.desc) : `${t('hint')}：${x.habitat.map((h) => habText(h, realm)).join('、')}`)}</p>
+      ${PLANT_ICONS.has(id) ? '' : `<p class="note">${t('noIconYet')}</p>`}
+      <div class="kv">${rows.map(([k, v]) => `<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join('')}</div>
+      <div class="row end" style="margin-top:14px"><button class="btn sm" data-close>${t('close')}</button></div>
+    </div>`);
+}
+
+function maybeMorningReview() {
+  if (!hasUnseenReview()) { $('#diaryDot').hidden = true; return false; }
+  $('#diaryDot').hidden = false;
+  const m = openModal(`
+    <h2 style="text-align:center">${t('morningTitle')}</h2>
+    ${coverHTML()}
+    <div class="row" style="margin-top:14px"><button class="btn ghost block" data-a="diary">${t('diaryTab')}</button><button class="btn block" data-close>${t('ok')}</button></div>`,
+  { onClose: () => { markReviewSeen(); setTimeout(maybeRealmIntro, 300); } });
+  m.el.addEventListener('click', (e) => { if (e.target.closest('[data-a="diary"]')) { m.close(); switchTab('diary'); } });
+  return true;
+}
+
+/* ================================================================ settings */
+function openSettings() {
+  const m = openSheet(`
+    <div class="sheet-head"><h2>${t('settings')}</h2><button class="icon-btn" data-close aria-label="${t('close')}">${ICON.close}</button></div>
+    <div class="stack">
+      <div class="field"><label>${t('language')}</label>
+        <div class="seg"><button data-lang="zh" class="${getLang() === 'zh' ? 'on' : ''}">繁體中文</button><button data-lang="en" class="${getLang() === 'en' ? 'on' : ''}">English</button></div></div>
+      <div class="field"><label>${t('dailyGoal')}：<b id="goalVal">${state.goal}</b> ml</label>
+        <input type="range" id="goalRange" min="1000" max="4000" step="100" value="${state.goal}" /></div>
+      <div class="field"><label>${t('remindLabel')}</label>
+        <div class="seg" id="remindSeg">${G.REMIND_OPTIONS.map((h) => `<button data-remind="${h}" class="${(state.remindHours ?? 3) === h ? 'on' : ''}">${h ? t('remindHours', { n: h }) : t('remindOff')}</button>`).join('')}</div>
+        <p class="note" style="text-align:left;margin:2px 2px 0">${t('remindNote')}</p></div>
+      <div class="field"><label>${t('weightCalc')}</label>
+        <div class="row"><input class="input" id="weightIn" type="number" inputmode="decimal" placeholder="${t('weight')}" style="flex:1" />
+        <button class="btn sm" data-a="weight">${t('apply')}</button></div></div>
+      <div class="card flat"><h3>${t('rules')}</h3><p style="margin:0;font-size:14px">${t('about')}</p></div>
+      <button class="btn ghost" data-a="bottles">${ICON.edit}${t('manageBottles')}</button>
+      ${DEBUG ? `<button class="btn ghost" data-a="skip">${t('debugSkip')}</button>` : ''}
+      <button class="btn ghost danger" data-a="reset">${ICON.trash}${t('resetData')}</button>
+    </div>`);
+  const el = m.el;
+  $('#goalRange', el).addEventListener('input', (e) => { $('#goalVal', el).textContent = e.target.value; });
+  $('#goalRange', el).addEventListener('change', (e) => { state.goal = Number(e.target.value); save(); renderAll(); });
+  el.addEventListener('click', async (e) => {
+    const lb = e.target.closest('[data-lang]');
+    if (lb) { changeLang(lb.dataset.lang); m.close(); setTimeout(openSettings, 230); return; }
+    const rb = e.target.closest('[data-remind]');
+    if (rb) {
+      state.remindHours = Number(rb.dataset.remind); save();
+      $$('#remindSeg button', el).forEach((b) => b.classList.toggle('on', b === rb));
+      renderThirstIcon();
+      return;
+    }
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'weight') {
+      const w = Number($('#weightIn', el).value);
+      if (w > 20 && w < 250) {
+        state.goal = Math.max(1000, Math.min(4000, Math.round((w * 30) / 100) * 100));
+        save(); renderAll();
+        $('#goalRange', el).value = state.goal; $('#goalVal', el).textContent = state.goal;
+      }
+    }
+    if (a === 'bottles') { m.close(); setTimeout(openDrink, 230); }
+    if (a === 'skip') {
+      offset += 86400000;
+      try { localStorage.setItem(OFFSET_KEY, String(offset)); } catch { /* ignore */ }
+      m.close(); checkDay();
+    }
+    if (a === 'reset') {
+      if (await confirmBox(t('resetQ'), { danger: true, okText: t('resetData') })) {
+        m.close();
+        showLoader('loading');
+        try { localStorage.removeItem(KEY); localStorage.removeItem(OFFSET_KEY); } catch { /* ignore */ }
+        offset = 0;
+        state = G.createInitialState(now(), getLang());
+        save();
+        renderAll();
+        setTimeout(() => { hideLoader(); showWelcome(); }, 1800);
+      }
+    }
+  });
+}
+
+/* ================================================================ camera */
+async function takePhoto() {
+  if (mode === 'place') exitPlace();
+  deselect();
+  haptic(40);
+  const flash = $('#flash');
+  flash.classList.remove('go'); void flash.offsetWidth; flash.classList.add('go');
+  const img = new Image();
+  img.src = board.capture();
+  await img.decode();
+  const pad = Math.round(img.width * 0.05);
+  const footer = Math.round(img.width * 0.2);
+  const cv = document.createElement('canvas');
+  cv.width = img.width + pad * 2; cv.height = img.height + pad + footer;
+  const x = cv.getContext('2d');
+  x.fillStyle = '#ffffff'; x.fillRect(0, 0, cv.width, cv.height);
+  x.strokeStyle = '#111111'; x.lineWidth = Math.max(3, cv.width / 200); x.strokeRect(x.lineWidth / 2, x.lineWidth / 2, cv.width - x.lineWidth, cv.height - x.lineWidth);
+  x.drawImage(img, pad, pad);
+  const s = cv.width / 400;
+  const stats = G.cityStats(R());
+  const dayN = G.dayDiff(state.startDay, today()) + 1;
+  x.fillStyle = '#111111';
+  x.font = `800 ${Math.round(20 * s)}px Nunito, "PingFang TC", "Noto Sans TC", sans-serif`;
+  x.fillText(realmId() === 'town' ? t('photoTitle') : `${t('appName')} · ${L(REALM_MAP[realmId()].name)}`, pad, img.height + pad + footer * 0.45);
+  x.font = `600 ${Math.round(12 * s)}px Nunito, "PingFang TC", "Noto Sans TC", sans-serif`;
+  x.fillStyle = '#666666';
+  const d = new Date(now());
+  x.fillText(`${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${fmtTime(d)}  ·  ${t('photoDay', { n: dayN, p: stats.plants })}`, pad, img.height + pad + footer * 0.74);
+  const url = cv.toDataURL('image/jpeg', 0.92);
+  const fname = `simple-water-town-${today()}-${fmtTime(d).replace(':', '')}.jpg`;
+  const m = openModal(`
+    <h2>${t('photoTitle')}</h2>
+    <div class="photo-frame animate__animated animate__zoomIn"><img src="${url}" alt="${esc(t('photoTitle'))}" /></div>
+    <p class="note" style="margin-top:14px">${t('longPress')}</p>
+    <div class="row" style="margin-top:10px">
+      <button class="btn ghost block" data-a="save">${ICON.download}${t('savePhoto')}</button>
+      ${navigator.share ? `<button class="btn block" data-a="share">${ICON.share}${t('sharePhoto')}</button>` : ''}
+    </div>
+    <div class="row end" style="margin-top:10px"><button class="btn ghost sm" data-close>${t('close')}</button></div>`);
+  m.el.classList.add('photo-modal');
+  m.el.addEventListener('click', async (e) => {
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (a === 'save') {
+      const link = document.createElement('a'); link.href = url; link.download = fname; document.body.appendChild(link); link.click(); link.remove();
+      toast(t('photoSaved'), { icon: ICON.camera });
+    }
+    if (a === 'share') {
+      try {
+        const blob = await (await fetch(url)).blob();
+        const file = new File([blob], fname, { type: 'image/jpeg' });
+        if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file], title: t('photoTitle') });
+        else await navigator.share({ title: t('photoTitle'), text: t('tagline') });
+      } catch { /* cancelled */ }
+    }
+  });
+}
+
+/* ================================================================ welcome */
+function showWelcome() {
+  const m = openModal(`
+    <div class="welcome-art"><img src="assets/plants/_sprout.png" alt="" /><img src="assets/plants/clover.png" alt="" /><img src="assets/plants/tulip.png" alt="" /></div>
+    <h2 style="text-align:center">${t('welcomeTitle')}</h2>
+    <div class="welcome-list">
+      <div>${ICON.dropLine}<span>${t('welcome1')}</span></div>
+      <div>${ICON.book}<span>${t('welcome2')}</span></div>
+      <div>${ICON.leaf}<span>${t('welcome3')}</span></div>
+      <div>${ICON.grid}<span>${t('welcome4')}</span></div>
+    </div>
+    <div class="seg" style="margin-bottom:12px"><button data-lang="zh" class="${getLang() === 'zh' ? 'on' : ''}">繁體中文</button><button data-lang="en" class="${getLang() === 'en' ? 'on' : ''}">English</button></div>
+    <button class="btn block" data-a="start">${t('start')}</button>`, { dismissable: false });
+  m.el.addEventListener('click', (e) => {
+    const lb = e.target.closest('[data-lang]');
+    if (lb) { changeLang(lb.dataset.lang); m.close(); setTimeout(showWelcome, 230); return; }
+    if (!e.target.closest('[data-a="start"]')) return;
+    state.welcomed = true; save(); m.close();
+    if (!state.bottles.length) setTimeout(openNoBottle, 300);
+  });
+}
+
+// handy for debugging in the console
+window.WT = { get state() { return state; }, G, save, renderAll, get board() { return board; } };
