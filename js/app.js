@@ -384,7 +384,11 @@ function doDrink(bid, type) {
   renderHUD();
   renderThirst();
   renderThirstIcon();
-  toast(t('wateredAll', { n: res.watered }), { icon: type === 'drink' ? bottleSVG('cup', null, 22) : ICON.dropLine });
+  if (res.noGrowth) toast(t('cappedNoGrow'), { icon: ICON.warnSmall, warn: true, ms: 4200 });
+  else {
+    toast(t('wateredAll', { n: res.watered }), { icon: type === 'drink' ? bottleSVG('cup', null, 22) : ICON.dropLine });
+    if (res.capped) setTimeout(() => toast(t('cappedPart', { n: res.capped }), { icon: ICON.warnSmall, warn: true, ms: 4200 }), 200);
+  }
   const revived = Object.values(res.realms).reduce((s, r) => s + r.revived.length, 0);
   if (revived) setTimeout(() => toast(t('plantsRevived', { n: revived }), { icon: ICON.leaf, ms: 3200 }), 300);
   if (res.rotted.length) {

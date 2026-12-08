@@ -612,15 +612,19 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   const today = dayKey(now);
   const amount = bottle.capacity;
   const factor = type === 'drink' ? DRINK_FACTOR : 1;
-  const eff = amount * factor;
+  const before = dayStats(state, today).eff;
+  const volBefore = dayVolume(state, today);
+  // only the part of this drink that fits under the daily cap counts: water past the cap
+  // grows nothing and earns nothing (it only drowns roots, see below)
+  const underCap = Math.max(0, Math.min(amount, DAILY_WATER_LIMIT - volBefore));
+  const capped = amount - underCap;
+  const eff = underCap * factor;
   let coins = eff / ML_PER_COIN;
   const bonus = allBuildings(state).some((b) => BUILDING_MAP[b.def].bonus) ? 0.1 : 0;
   coins = round1(coins * (1 + bonus));
-  const before = dayStats(state, today).eff;
-  const volBefore = dayVolume(state, today);
   const log = {
     id: nid(state, 'l'), ts: now, day: today, bottleId, bottleName: bottle.name, icon: bottle.icon, color: bottle.color,
-    amount, type, eff, coins,
+    amount, type, eff, coins, ...(capped ? { capped } : {}),
   };
   state.logs.push(log);
   state.coins = round1(state.coins + coins);
@@ -631,7 +635,7 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   for (const id of unlockedRealms(state)) {
     const R = realmView(state, id);
     if (id !== 'town') R.eff = (R.eff || 0) + eff;
-    realms[id] = growRealm(R, eff, today, now, rnd);
+    realms[id] = eff > 0 ? growRealm(R, eff, today, now, rnd) : noGrowth();
     watered += realms[id].watered;
   }
   const newRealms = updateRealms(state, now);
@@ -654,11 +658,14 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   }
   return {
     log, coins, bonus, ...realms.town, realms, newRealms, watered, newSpecies, rotted,
+    capped, noGrowth: eff <= 0,
     limit: limitInfo(state, now),
     reachedGoal: before < state.goal && after >= state.goal,
     tier: hydrationTier(state, now),
   };
 }
+
+const noGrowth = () => ({ sprouts: [], revealed: [], revived: [], newSpecies: [], grown: [], full: false, land: null, watered: 0 });
 
 // irrigation, leaves, land expansion and new sprouts for one realm
 function growRealm(state, eff, today, now, rnd) {
