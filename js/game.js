@@ -1,6 +1,6 @@
 // Pure game rules. No DOM, no three.js — can be tested in Node.
 import {
-  GRID, TERRAIN, LEGACY_TERRAIN, LAND_LEVELS, ML_PER_COIN, DRINK_FACTOR, DEFAULT_GOAL, SPROUT_EVERY_ML, LEAF_EVERY_ML,
+  GRID, TERRAIN, OLD_TOWN_TERRAIN, OLD_FOREST_TERRAIN, LEGACY_TERRAIN, LAND_LEVELS, ML_PER_COIN, DRINK_FACTOR, DEFAULT_GOAL, SPROUT_EVERY_ML, LEAF_EVERY_ML,
   PERFECT_MIN, PERFECT_MAX, DIE_AFTER_DRY_DAYS, DAILY_WATER_LIMIT, LIMIT_WARN_MARGIN, HOURLY_WATER_LIMIT, ROT_EVERY_ML, SEED_PRICE, TIERS, TIER_ORDER,
   PLANTS, PLANT_MAP, BUILDINGS, BUILDING_MAP, BOTTLE_PRESETS,
   REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL,
@@ -72,7 +72,7 @@ function createRealm(root, id, now) {
   for (const [sp, x, z] of def.starter.plants) addPlant(R, sp, { x, z }, today);
 }
 
-// A realm opens when the previous realm's land reaches 7x7. Returns the ids that just opened.
+// A realm opens when the previous realm's land reaches its full 5x5. Returns the ids that just opened.
 export function updateRealms(state, now) {
   const root = rootOf(state);
   root.realms ||= {};
@@ -150,13 +150,34 @@ export function migrate(state) {
     state.terrain = LEGACY_TERRAIN.slice();
     state.landLevel = LAND_LEVELS.length - 1;
   }
+  // the default maps gained a little sand inside the 5x5 plot (barrel cactus, palm, agave)
+  const same = (a, b) => a && a.join('') === b.join('');
+  if (same(state.terrain, OLD_TOWN_TERRAIN)) state.terrain = TERRAIN.slice();
   state.landLevel = Math.max(0, Math.min(LAND_LEVELS.length - 1, state.landLevel || 0));
   updateLand(state);
   state.realms ||= {};
-  for (const r of Object.values(state.realms)) { r.buildings ||= []; r.plants ||= []; r.eff ||= 0; r.leafCarry ||= 0; r.sproutProgress ||= 0; }
+  for (const r of Object.values(state.realms)) {
+    r.buildings ||= []; r.plants ||= []; r.eff ||= 0; r.leafCarry ||= 0; r.sproutProgress ||= 0;
+    r.landLevel = Math.max(0, Math.min(LAND_LEVELS.length - 1, r.landLevel || 0));
+    if (r.realmId === 'forest' && same(r.terrain, OLD_FOREST_TERRAIN)) r.terrain = REALM_MAP.forest.terrain.slice();
+  }
   if (!REALM_ORDER.includes(state.activeRealm) || !unlockedRealms(state).includes(state.activeRealm)) state.activeRealm = 'town';
   updateRealms(state, Date.now());
+  for (const id of unlockedRealms(state)) fitToLand(realmView(state, id));
   return state;
+}
+
+// Land now stops at 5x5: plants left outside it (from older, bigger saves) move onto free land
+// that suits them; if there is no room, they are gone.
+function fitToLand(state) {
+  const outside = state.plants.filter((p) => !p.stored && !p.wall && p.x != null && !isUnlocked(state, p.x, p.z));
+  if (!outside.length) return 0;
+  state.plants = state.plants.filter((p) => !outside.includes(p));
+  for (const p of outside) {
+    const spot = PLANT_MAP[p.species] && validPlantSpots(state, p.species)[0];
+    if (spot) { p.x = spot.x; p.z = spot.z; state.plants.push(p); }
+  }
+  return outside.length;
 }
 
 function addPlant(state, speciesId, spot, today, mound = false) {

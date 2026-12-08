@@ -39,12 +39,12 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   const s = G.createInitialState(now); s.landLevel = MAX;
   assert.equal(G.canPlacePlant(s, 'cactus', { x: 6, z: 4 }), false, 'cactus in river');
   assert.equal(G.canPlacePlant(s, 'cactus', { x: 6, z: 3 }), false, 'cactus by river');
-  assert.equal(G.canPlacePlant(s, 'cactus', { x: 0, z: 3 }), true, 'cactus on dry grass');
-  assert.equal(G.canPlacePlant(s, 'waterlily', { x: 0, z: 3 }), false);
+  assert.equal(G.canPlacePlant(s, 'cactus', { x: 2, z: 2 }), true, 'cactus on dry grass');
+  assert.equal(G.canPlacePlant(s, 'waterlily', { x: 2, z: 2 }), false);
   assert.equal(G.canPlacePlant(s, 'waterlily', { x: 6, z: 4 }), true);
   assert.equal(G.canPlacePlant(s, 'lotus', { x: 6, z: 4 }), true, 'lotus grows in water (no pond needed)');
-  assert.equal(G.canPlacePlant(s, 'palm', { x: 1, z: 7 }), true, 'palm in the oasis');
-  assert.equal(G.canPlacePlant(s, 'palm', { x: 3, z: 9 }), false, 'palm on dry sand');
+  assert.equal(G.canPlacePlant(s, 'palm', { x: 6, z: 5 }), true, 'palm on the sandy river bank (oasis)');
+  assert.equal(G.canPlacePlant(s, 'palm', { x: 2, z: 6 }), false, 'palm on dry sand');
 }
 
 /* ---------------------------------------------------- drinking, sprouts, land */
@@ -92,21 +92,38 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   const s = G.createInitialState(now);
   const w = G.addBottle(s, { name: 'Big', capacity: 1000, icon: 'jug' });
   let t = now;
-  while (s.landLevel < 9) { t += 3 * H; G.drink(s, w.id, 'water', t); }
+  while (s.landLevel < MAX) { t += 3 * H; G.drink(s, w.id, 'water', t); }
   assert.deepEqual(G.unlockedRealms(s), ['town', 'forest']);
+  assert.equal(MAX, 5, 'land stops at 5x5'); assert.deepEqual(G.landRect(s), [2, 2, 6, 6]);
+  t += 3 * H; G.drink(s, w.id, 'water', t); assert.equal(s.landLevel, MAX, 'no bigger than 5x5');
+  assert.equal(G.landProgress(s).done, true);
   const F = G.realmView(s, 'forest');
   assert.equal(F.buildings.length, 0, 'realms start without buildings');
   for (const p of F.plants) assert.ok(G.canPlacePlant(F, p.species, spotOf(p), p.id), 'forest starter ' + p.species);
   const before = F.plants.length;
   G.drink(s, w.id, 'water', t + H);
   for (const p of F.plants.slice(before)) assert.equal(G.PLANT_MAP[p.species].realm, 'forest');
-  while (F.landLevel < 9) { t += 3 * H; G.drink(s, w.id, 'water', t); }
+  while (F.landLevel < MAX) { t += 3 * H; G.drink(s, w.id, 'water', t); }
   assert.deepEqual(G.unlockedRealms(s), ['town', 'forest', 'sea']);
   const S = G.realmView(s, 'sea');
   for (const p of S.plants) assert.ok(G.canPlacePlant(S, p.species, spotOf(p), p.id), 'sea starter ' + p.species);
   S.landLevel = MAX;
   assert.equal(G.canPlacePlant(S, 'crinoid', { x: 4, z: 2 }), true, 'sea lily in the trench');
-  assert.equal(G.canPlacePlant(S, 'seagrass', { x: 3, z: 0 }), false, 'seagrass not on rock');
+  assert.equal(G.canPlacePlant(S, 'seagrass', { x: 3, z: 2 }), false, 'seagrass not on rock');
+}
+
+/* ---------------------------------------------------- older saves with land past 5x5 */
+{
+  const s = G.createInitialState(now);
+  s.terrain = (await import('../js/data.js')).OLD_TOWN_TERRAIN.slice();
+  s.landLevel = 12;
+  s.plants.push({ id: 'p_far', species: 'clover', x: 8, z: 1, leaves: 2, plantedOn: G.dayKey(now), lastWatered: G.dayKey(now), stored: false });
+  const m = G.migrate(JSON.parse(JSON.stringify(s)));
+  assert.equal(m.landLevel, MAX);
+  assert.equal(m.terrain[5][6], 'S', 'old default map gets the new sand patch');
+  const far = m.plants.find((p) => p.id === 'p_far');
+  assert.ok(far && G.isUnlocked(m, far.x, far.z), 'a plant outside the land moves inside');
+  assert.ok(G.unlockedRealms(m).includes('forest'), 'a 5x5 town opens the rainforest');
 }
 
 /* ---------------------------------------------------- little mounds before new plants */

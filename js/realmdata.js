@@ -7,12 +7,25 @@
 //   forest G jungle floor S limestone plaza   W river / cenote
 //   sea    G reef rock    S sandy seabed      W deep trench
 
-export const REALM_UNLOCK_LEVEL = 9; // a realm opens when the previous one reaches 7x7 land
+export const REALM_UNLOCK_LEVEL = 5; // land stops at 5x5; that is when the next realm opens
+
+export const OLD_FOREST_TERRAIN = [
+  'GGGSSSGGGG',
+  'GGGSSSGGWG',
+  'GGGGGGGGWG',
+  'GGGGGGGWWG',
+  'WWGGGWGWGG',
+  'GWGGGGGWGG',
+  'GWWGGGGWGG',
+  'GGWGGSSWGG',
+  'GGWWGSSWWG',
+  'GGGWGGGGWG',
+];
 
 export const FOREST_TERRAIN = [
   'GGGSSSGGGG',
   'GGGSSSGGWG',
-  'GGGGGGGGWG',
+  'GGSSGGGGWG',
   'GGGGGGGWWG',
   'WWGGGWGWGG',
   'GWGGGGGWGG',

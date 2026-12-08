@@ -1,5 +1,5 @@
 import {
-  REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL, HABITAT_TEXT_BY_REALM, REALM_TIPS, FOREST_TERRAIN, SEA_TERRAIN,
+  REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL, HABITAT_TEXT_BY_REALM, REALM_TIPS, FOREST_TERRAIN, OLD_FOREST_TERRAIN, SEA_TERRAIN,
   REALM_PLANTS, REALM_BUILDINGS,
 } from './realmdata.js';
 
@@ -26,7 +26,7 @@ export const SEED_PRICE = 6; // unused: there are no seeds in Simple Water Town
 // Terrain of a new town. G = grass, W = water, S = sand.
 // The town starts as a tiny 2x3 plot (x 4-5, z 3-5) holding one small spring at (5,4);
 // as you drink, the land expands and reveals the river, the oasis and the desert.
-export const TERRAIN = [
+export const OLD_TOWN_TERRAIN = [
   'GGGGGGGGGG',
   'GWGGGGGGGG',
   'GGGGGGGGGG',
@@ -34,6 +34,19 @@ export const TERRAIN = [
   'GGGGGWWWGG',
   'GGGGGGGWGG',
   'GGGGGGGWWG',
+  'SSSGGGGGWG',
+  'SWSSGGGGWG',
+  'SSSSGGGGWG',
+];
+
+export const TERRAIN = [
+  'GGGGGGGGGG',
+  'GWGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGWWWGG',
+  'GGSGGGSWGG',
+  'GGSSGGSWWG',
   'SSSGGGGGWG',
   'SWSSGGGGWG',
   'SSSSGGGGWG',
@@ -61,17 +74,7 @@ export const LAND_LEVELS = [
   { rect: [3, 3, 5, 6], need: 2500 },   // 3x4
   { rect: [3, 3, 6, 6], need: 4500 },   // 4x4 - the river appears
   { rect: [3, 2, 6, 6], need: 7000 },   // 4x5
-  { rect: [2, 2, 6, 6], need: 10000 },  // 5x5
-  { rect: [2, 2, 6, 7], need: 14000 },  // 5x6
-  { rect: [2, 2, 7, 7], need: 18000 },  // 6x6
-  { rect: [2, 1, 7, 7], need: 23000 },  // 6x7
-  { rect: [1, 1, 7, 7], need: 28000 },  // 7x7 - a little pool
-  { rect: [1, 1, 7, 8], need: 34000 },  // 7x8 - the oasis
-  { rect: [1, 1, 8, 8], need: 40000 },  // 8x8
-  { rect: [1, 0, 8, 8], need: 47000 },  // 8x9
-  { rect: [0, 0, 8, 8], need: 54000 },  // 9x9
-  { rect: [0, 0, 8, 9], need: 62000 },  // 9x10
-  { rect: [0, 0, 9, 9], need: 70000 },  // 10x10 - the whole island
+  { rect: [2, 2, 6, 6], need: 10000 },  // 5x5 - the most a realm gets; the next realm opens here
 ];
 
 export const BOTTLE_ICONS = ['flask', 'sport', 'jug', 'cup', 'thermos'];
@@ -257,7 +260,7 @@ export const BUILDINGS = [];
 void TOWN_BUILDINGS_UNUSED; void REALM_BUILDINGS;
 export const BUILDING_MAP = Object.fromEntries(BUILDINGS.map((b) => [b.id, b]));
 export {
-  REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL, HABITAT_TEXT_BY_REALM, REALM_TIPS, FOREST_TERRAIN, SEA_TERRAIN,
+  REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL, HABITAT_TEXT_BY_REALM, REALM_TIPS, FOREST_TERRAIN, OLD_FOREST_TERRAIN, SEA_TERRAIN,
 };
 // habitat label for a token in a realm
 export function habitatText(token, realm = 'town') {

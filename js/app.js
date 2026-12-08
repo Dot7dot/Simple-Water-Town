@@ -192,7 +192,7 @@ function landHUD() {
   const size = `${lp.size.w}×${lp.size.h}`;
   const rm = REALM_MAP[realmId()];
   const tag = `<b class="realm-tag">${realmImg(rm.id)} ${esc(L(rm.short))}</b>`;
-  if (lp.done) return `<div class="hud-land"><span>${tag} ${esc(t('landDone', { size }))}</span></div>`;
+  if (lp.done) return `<div class="hud-land"><span>${tag} ${esc(t(REALM_ORDER.indexOf(rm.id) < REALM_ORDER.length - 1 ? 'landDone' : 'landDoneLast', { size }))}</span></div>`;
   return `<div class="hud-land"><span>${tag} ${esc(t('landLine', { size, n: Math.ceil(lp.remaining) }))}</span>
     <span class="mini-bar land"><i style="width:${lp.frac * 100}%"></i></span></div>`;
 }
