@@ -202,6 +202,27 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   assert.ok(landAlive > 0);
   assert.ok(r7.rotted.length === 10 || (r7.rotted.length < 10 && landLeft === 0), 'every 100 ml past the cap rots a land plant');
   for (const p of r7.rotted) { assert.ok(p.rotten); assert.equal(p.rotCause, 'flood'); assert.ok(!aquaticBefore.includes(p.id), 'water plants are spared'); }
+  // water past the cap grows nothing and earns nothing
+  assert.equal(r7.noGrowth, true); assert.equal(r7.capped, 1000); assert.equal(r7.coins, 0); assert.equal(r7.log.eff, 0);
+  assert.equal(r7.sprouts.length + r7.revealed.length + r7.grown.length, 0, 'no growth past the cap');
+  const plantsNow = s.plants.length, leavesNow = s.plants.reduce((n, p) => n + p.leaves, 0), coinsNow = s.coins, landNow = s.landLevel;
+  t += 0.5 * H; const r8 = G.drink(s, w.id, 'water', t, () => 0.1);
+  assert.equal(r8.noGrowth, true);
+  assert.equal(s.plants.length, plantsNow, 'no new mounds past the cap');
+  assert.ok(s.plants.reduce((n, p) => n + p.leaves, 0) <= leavesNow, 'no new leaves past the cap');
+  assert.equal(s.coins, coinsNow); assert.equal(s.landLevel, landNow);
+  // a drink that crosses the cap only grows with the part below it
+  const s4 = G.createInitialState(now);
+  const w4 = G.addBottle(s4, { name: 'L', capacity: 1000, icon: 'jug' });
+  const w7 = G.addBottle(s4, { name: 'M', capacity: 700, icon: 'sport' });
+  let t4 = now;
+  for (let i = 0; i < 5; i++) { t4 += 2 * H; G.drink(s4, w4.id, 'water', t4); }
+  for (let i = 0; i < 1; i++) { t4 += 2 * H; G.drink(s4, w7.id, 'water', t4); } // 5,700 ml
+  t4 += 2 * H; const part = G.drink(s4, w7.id, 'water', t4);                      // 6,400 ml
+  assert.equal(part.capped, 400); assert.equal(part.log.eff, 300); assert.equal(part.coins, 3); assert.equal(part.noGrowth, false);
+  // the next day everything is back to normal
+  const nd = G.drink(s4, w4.id, 'water', t4 + 24 * H);
+  assert.equal(nd.capped, 0); assert.equal(nd.log.eff, 1000); assert.equal(nd.noGrowth, false);
   // drinking fast: more than 1000 ml in one hour
   const s3 = G.createInitialState(now);
   const b3 = G.addBottle(s3, { name: 'M', capacity: 700, icon: 'sport' });
