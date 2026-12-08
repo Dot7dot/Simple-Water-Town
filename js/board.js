@@ -1,14 +1,25 @@
-// Top-down 2D board for Simple Water Town: black-and-white line art on a grid of rounded tiles.
-// Same interface as Water Town's 3D scene (sync, select, showSpots, setGhost, rain, sparkle, capture…)
-// so the app logic can stay the same.
+// Top-down 2D board for Simple Water Town, in a soft minimal ("neumorphic") style:
+// grey tiles raised from a grey surface with a soft double shadow, water as recessed pale-blue tiles.
+// Same interface as Water Town's 3D scene (sync, select, showSpots, setGhost, rain, sparkle, capture…).
 import { GRID, PLANT_MAP, PLANT_ICONS, LAND_LEVELS } from './data.js';
 import { buildIndex, terrainAt, plantStage, plantStatus, landRect, nextLandCells, realmOf } from './game.js';
 
-const INK = '#111111';
-const SOFT = '#9a9a9a';
+const BG = '#e8e8e8';
+const SH_DARK = '#c5c5c5';
+const SH_LIGHT = '#ffffff';
+const INK = '#2b2b2b';
+const SOFT = '#b3b3b3';
+const ACCENT = '#009087';
 const RAIN = '#2f7cf6';
 const WARN = '#e5383b';
 const H = GRID / 2;
+
+// Quiet tone differences instead of patterns. Water is pale blue (a little deeper for the sea trench).
+const TONES = {
+  town: { G: BG, S: '#e1ded7', W: '#d4e8f5' },
+  forest: { G: BG, S: '#dedede', W: '#d4e8f5' },
+  sea: { G: '#e2e5ea', S: '#e6e2d9', W: '#c6def0' },
+};
 
 // line-art icons
 const icons = new Map();
@@ -29,7 +40,8 @@ export function preloadIcons() {
 }
 export const iconURL = (species) => (PLANT_ICONS.has(species) ? `assets/plants/${species}.png` : null);
 
-const STAGE_SIZE = { sprout: 0.62, young: 0.7, mature: 0.82, bloom: 0.84, fruit: 0.86, dead: 0.78 };
+// icon size as a share of the tile, by growth stage (kept small so the tiles breathe)
+const STAGE_SIZE = { sprout: 0.4, young: 0.48, mature: 0.56, bloom: 0.58, fruit: 0.6, dead: 0.5 };
 
 function roundRect(x, c, y, w, h, r) {
   x.beginPath();
@@ -46,6 +58,8 @@ export class Board {
     this.canvas.className = 'board-canvas';
     container.appendChild(this.canvas);
     this.ctx = this.canvas.getContext('2d');
+    this.tileCache = document.createElement('canvas');
+    this.tileKey = null;
     this.state = null;
     this.selected = null;
     this.spots = null;
@@ -53,9 +67,8 @@ export class Board {
     this.ghost = null;
     this.drops = [];
     this.ripples = [];
-    this.pops = new Map(); // plant id -> start time
+    this.pops = new Map();
     this.bounceAt = 0;
-    this.t0 = performance.now();
     this.canvas.addEventListener('pointerup', (e) => this.handleTap(e));
     window.addEventListener('resize', () => this.resize());
     if (window.ResizeObserver) new ResizeObserver(() => this.resize()).observe(container);
@@ -77,7 +90,6 @@ export class Board {
     this.layout();
   }
 
-  // the board shows the open land plus the next expansion (as a dashed preview)
   viewRect() {
     if (!this.state) return [0, 0, GRID - 1, GRID - 1];
     const lvl = Math.min(this.state.landLevel + 1, LAND_LEVELS.length - 1);
@@ -88,12 +100,12 @@ export class Board {
     const [x0, z0, x1, z1] = this.viewRect();
     const cols = x1 - x0 + 1; const rows = z1 - z0 + 1;
     const ins = this.insets();
-    const availW = this.w - 24;
-    const availH = Math.max(120, this.h - ins.top - ins.bottom - 16);
+    const availW = this.w - 28;
+    const availH = Math.max(120, this.h - ins.top - ins.bottom - 20);
     const cell = Math.min(availW / cols, availH / rows, 84);
     this.cell = cell;
     this.ox = (this.w - cell * cols) / 2 - x0 * cell;
-    this.oy = ins.top + 8 + (availH - cell * rows) / 2 - z0 * cell;
+    this.oy = ins.top + 10 + (availH - cell * rows) / 2 - z0 * cell;
   }
 
   cellXY(x, z) { return [this.ox + x * this.cell, this.oy + z * this.cell]; }
@@ -115,7 +127,6 @@ export class Board {
   showSpots(spots, size = 1) { this.spots = spots.filter((s) => !s.wall); this.spotSize = size; }
   setGhost(spec, spot, valid) { this.ghost = spec && spot && !spot.wall ? { spec, spot, valid } : null; }
   clearOverlay() { this.spots = null; this.ghost = null; }
-  resizeTo() { this.resize(); }
 
   /* ------------------------------------------------------------- input */
   handleTap(e) {
@@ -136,102 +147,89 @@ export class Board {
 
   /* ------------------------------------------------------------- effects */
   rain(intensity = 1) {
-    const n = Math.round(60 * intensity);
+    const n = Math.round(55 * intensity);
     const now = performance.now();
     for (let i = 0; i < n; i++) {
-      this.drops.push({
-        x: Math.random() * this.w, y: -20 - Math.random() * this.h * 0.6,
-        vy: 0.9 + Math.random() * 0.5, len: 10 + Math.random() * 10,
-        round: Math.random() < 0.3, born: now,
-      });
+      this.drops.push({ x: Math.random() * this.w, y: -20 - Math.random() * this.h * 0.6, vy: 0.9 + Math.random() * 0.5, len: 10 + Math.random() * 10, round: Math.random() < 0.3 });
     }
     this.bounceAt = now + 500;
-    // every plant gets a ring of water
     for (const p of this.state.plants) {
       if (p.stored || p.dead || p.wall) continue;
       const sz = PLANT_MAP[p.species].size;
       const [cx, cy] = this.cellXY(p.x + sz / 2, p.z + sz / 2);
-      this.ripples.push({ x: cx, y: cy, r0: this.cell * 0.2, r1: this.cell * 0.5 * sz, t: now + 350 + Math.random() * 450, dur: 700 });
+      this.ripples.push({ x: cx, y: cy, r0: this.cell * 0.15, r1: this.cell * 0.42 * sz, t: now + 350 + Math.random() * 450, dur: 700 });
     }
   }
 
   sparkle(id) { this.pops.set(id, performance.now()); }
 
-  /* ------------------------------------------------------------- drawing */
-  loop() {
-    requestAnimationFrame(this.loop);
-    const x = this.ctx;
-    x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    x.fillStyle = '#ffffff';
-    x.fillRect(0, 0, this.w, this.h);
-    if (!this.state) return;
-    const t = performance.now();
-    this.drawBoard(x, t, true);
-    this.drawRain(x, t);
-  }
-
+  /* ------------------------------------------------------------- tiles */
+  // one tile: raised (land) or recessed (water), with the soft double shadow
   drawTile(x, cx, cy, s, terrain, locked) {
-    const pad = Math.max(2, s * 0.06);
+    const pad = Math.max(3, s * 0.09);
     const r = s * 0.2;
+    const w = s - pad * 2;
+    const tx = cx + pad; const ty = cy + pad;
     if (locked) {
       x.save();
-      x.setLineDash([s * 0.08, s * 0.08]);
-      x.strokeStyle = SOFT; x.lineWidth = Math.max(1, s * 0.035);
-      roundRect(x, cx + pad, cy + pad, s - pad * 2, s - pad * 2, r); x.stroke();
+      x.setLineDash([s * 0.07, s * 0.07]);
+      x.strokeStyle = SOFT; x.lineWidth = Math.max(1, s * 0.025);
+      roundRect(x, tx, ty, w, w, r); x.stroke();
       x.restore();
-      // tiny padlock
-      const lx = cx + s / 2; const ly = cy + s / 2;
-      x.strokeStyle = SOFT; x.lineWidth = Math.max(1, s * 0.035);
-      x.strokeRect(lx - s * 0.09, ly - s * 0.02, s * 0.18, s * 0.14);
-      x.beginPath(); x.arc(lx, ly - s * 0.02, s * 0.06, Math.PI, 0); x.stroke();
       return;
     }
-    roundRect(x, cx + pad, cy + pad, s - pad * 2, s - pad * 2, r);
-    // water stays recognisable under plants: light grey (deep sea trench a little darker)
-    x.fillStyle = terrain === 'W' ? (this.realm === 'sea' ? '#d9d9d9' : '#ececec') : '#ffffff'; x.fill();
-    x.lineWidth = Math.max(1.2, s * 0.045); x.strokeStyle = INK; x.stroke();
-    // terrain patterns, one line style per realm
+    const tone = (TONES[this.realm] || TONES.town)[terrain] || BG;
+    const d = Math.max(1.5, s * 0.06); const blur = Math.max(3, s * 0.14);
+    if (terrain === 'W') { // recessed: inner shadows inside a pale blue well
+      roundRect(x, tx, ty, w, w, r); x.fillStyle = tone; x.fill();
+      x.save();
+      roundRect(x, tx, ty, w, w, r); x.clip();
+      x.lineWidth = d * 4;
+      for (const [col, ox, oy] of [['rgba(120,150,175,0.45)', d, d], ['rgba(255,255,255,0.9)', -d, -d]]) {
+        x.shadowColor = col; x.shadowBlur = blur; x.shadowOffsetX = ox; x.shadowOffsetY = oy;
+        roundRect(x, tx - d * 2, ty - d * 2, w + d * 4, w + d * 4, r + d * 2); x.strokeStyle = tone; x.stroke();
+      }
+      x.restore();
+      return;
+    }
+    // raised
     x.save();
-    roundRect(x, cx + pad, cy + pad, s - pad * 2, s - pad * 2, r); x.clip();
-    x.strokeStyle = INK; x.fillStyle = INK;
-    x.lineWidth = Math.max(1, s * 0.03); x.lineCap = 'round';
-    const realm = this.realm;
-    if (terrain === 'W') {
-      if (realm === 'sea') { // deep trench: diagonal hatching
-        for (let k = -s; k < s * 2; k += s * 0.16) { x.beginPath(); x.moveTo(cx + k, cy); x.lineTo(cx + k - s, cy + s); x.stroke(); }
-      } else { // river / pond: little waves
-        for (let row = 0; row < 3; row++) {
-          const wy = cy + s * (0.3 + row * 0.22);
-          x.beginPath();
-          for (let k = 0; k <= 4; k++) {
-            const wx = cx + s * (0.18 + k * 0.16);
-            if (k === 0) x.moveTo(wx, wy); else x.quadraticCurveTo(wx - s * 0.08, wy + (k % 2 ? -s * 0.06 : s * 0.06), wx, wy);
-          }
-          x.stroke();
-        }
-      }
-    } else if (terrain === 'S') {
-      if (realm === 'forest') { // limestone plaza: little bricks
-        x.strokeStyle = SOFT;
-        for (let row = 0; row < 3; row++) {
-          const by = cy + s * (0.33 + row * 0.2);
-          x.beginPath(); x.moveTo(cx + s * 0.15, by); x.lineTo(cx + s * 0.85, by); x.stroke();
-          const off = row % 2 ? 0.35 : 0.55;
-          x.beginPath(); x.moveTo(cx + s * off, by); x.lineTo(cx + s * off, by + s * 0.2); x.stroke();
-        }
-      } else { // sand: dots
-        for (let k = 0; k < 9; k++) {
-          const dx = ((k * 37) % 7) / 7; const dz = ((k * 53) % 9) / 9;
-          x.beginPath(); x.arc(cx + s * (0.2 + dx * 0.6), cy + s * (0.2 + dz * 0.6), Math.max(0.8, s * 0.022), 0, Math.PI * 2); x.fill();
-        }
-      }
-    } else if (realm === 'sea') { // reef rock: small rings
-      x.strokeStyle = SOFT;
-      for (const [a, b] of [[0.3, 0.3], [0.7, 0.45], [0.4, 0.72]]) { x.beginPath(); x.arc(cx + s * a, cy + s * b, s * 0.07, 0, Math.PI * 2); x.stroke(); }
+    for (const [col, ox, oy] of [[SH_DARK, d, d], [SH_LIGHT, -d, -d]]) {
+      x.shadowColor = col; x.shadowBlur = blur; x.shadowOffsetX = ox; x.shadowOffsetY = oy;
+      roundRect(x, tx, ty, w, w, r); x.fillStyle = tone; x.fill();
     }
     x.restore();
   }
 
+  drawTiles(x) {
+    const st = this.state;
+    const s = this.cell;
+    const [x0, z0, x1, z1] = landRect(st);
+    for (const c of this.locked || []) { const [cx, cy] = this.cellXY(c.x, c.z); this.drawTile(x, cx, cy, s, 'G', true); }
+    for (let gx = x0; gx <= x1; gx++) {
+      for (let gz = z0; gz <= z1; gz++) {
+        const [cx, cy] = this.cellXY(gx, gz);
+        this.drawTile(x, cx, cy, s, terrainAt(st, gx, gz), false);
+      }
+    }
+  }
+
+  // tiles only change with the layout or the land, so they are drawn once into a cache
+  tileLayer() {
+    const key = [this.key, this.cell, this.ox, this.oy, this.w, this.h, this.dpr, (this.locked || []).length].join('|');
+    if (key !== this.tileKey) {
+      this.tileKey = key;
+      const c = this.tileCache;
+      c.width = this.canvas.width; c.height = this.canvas.height;
+      const x = c.getContext('2d');
+      x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      x.clearRect(0, 0, this.w, this.h);
+      this.drawTiles(x);
+    }
+    return this.tileCache;
+  }
+
+  /* ------------------------------------------------------------- plants */
   drawPlant(x, p, t, alpha = 1) {
     const sp = PLANT_MAP[p.species];
     const size = sp.size;
@@ -239,7 +237,6 @@ export class Board {
     const [cx, cy] = this.cellXY(p.x, p.z);
     const stage = plantStage(p);
     let k = STAGE_SIZE[stage] * (1 + Math.min(p.perfectDays || 0, 8) * 0.012);
-    // pop-in for new sprouts, a little squash when it rains
     const pop = this.pops.get(p.id);
     if (pop) {
       const e = Math.min(1, (t - pop) / 600);
@@ -249,110 +246,92 @@ export class Board {
     let sy = 1;
     if (t < this.bounceAt + 600 && t > this.bounceAt) sy = 1 - Math.sin(((t - this.bounceAt) / 600) * Math.PI) * 0.08;
     const w = s * k; const h = s * k * sy;
-    const ix = cx + (s - w) / 2; const iy = cy + (s - h) / 2 + (s * k - h);
+    const ix = cx + (s - w) / 2; const iy = cy + (s - h) / 2 + (s * k - h) / 2;
     x.save();
-    x.globalAlpha = alpha * (p.dead ? 0.35 : 1);
+    x.globalAlpha = alpha * (p.dead ? 0.3 : 0.88);
     if (stage === 'sprout' && !p.dead) {
       const img = icon('_sprout');
       if (img.complete && img.naturalWidth) x.drawImage(img, ix, iy, w, h);
     } else if (PLANT_ICONS.has(p.species)) {
       const img = icon(p.species);
       if (img.complete && img.naturalWidth) x.drawImage(img, ix, iy, w, h);
-    } else { // no icon yet: an X
-      x.strokeStyle = INK; x.lineWidth = Math.max(1.5, this.cell * 0.06); x.lineCap = 'round';
-      const m = s * 0.3;
+    } else { // no icon yet: a small X
+      x.strokeStyle = '#8a8a8a'; x.lineWidth = Math.max(1.5, this.cell * 0.045); x.lineCap = 'round';
+      const m = s * 0.36;
       x.beginPath(); x.moveTo(cx + m, cy + m); x.lineTo(cx + s - m, cy + s - m); x.moveTo(cx + s - m, cy + m); x.lineTo(cx + m, cy + s - m); x.stroke();
     }
     x.restore();
-    if (p.dead) { // withered: a slash across the tile
-      x.save(); x.strokeStyle = SOFT; x.lineWidth = Math.max(1.5, this.cell * 0.05);
-      x.beginPath(); x.moveTo(cx + s * 0.2, cy + s * 0.8); x.lineTo(cx + s * 0.8, cy + s * 0.2); x.stroke(); x.restore();
+    if (p.dead) {
+      x.save(); x.strokeStyle = SOFT; x.lineWidth = Math.max(1.5, this.cell * 0.04); x.lineCap = 'round';
+      x.beginPath(); x.moveTo(cx + s * 0.28, cy + s * 0.72); x.lineTo(cx + s * 0.72, cy + s * 0.28); x.stroke(); x.restore();
       return;
     }
-    // bloom: a small flower, fruit: small berries (top-right corner)
-    const bx = cx + s - this.cell * 0.2; const by = cy + this.cell * 0.2;
-    x.save(); x.strokeStyle = INK; x.fillStyle = INK; x.lineWidth = Math.max(1, this.cell * 0.03);
+    // bloom: a tiny flower, fruit: three tiny berries (teal, top-right)
+    const bx = cx + s - this.cell * 0.26; const by = cy + this.cell * 0.26;
+    x.save(); x.strokeStyle = ACCENT; x.fillStyle = ACCENT; x.lineWidth = Math.max(1, this.cell * 0.025);
     if (stage === 'bloom') {
-      for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; x.beginPath(); x.arc(bx + Math.cos(a) * this.cell * 0.05, by + Math.sin(a) * this.cell * 0.05, this.cell * 0.035, 0, Math.PI * 2); x.stroke(); }
+      for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; x.beginPath(); x.arc(bx + Math.cos(a) * this.cell * 0.04, by + Math.sin(a) * this.cell * 0.04, this.cell * 0.028, 0, Math.PI * 2); x.stroke(); }
     } else if (stage === 'fruit') {
-      for (const [dx, dy] of [[-0.04, 0], [0.04, 0.02], [0, -0.05]]) { x.beginPath(); x.arc(bx + dx * this.cell, by + dy * this.cell, this.cell * 0.035, 0, Math.PI * 2); x.fill(); }
+      for (const [dx, dy] of [[-0.035, 0.01], [0.035, 0.02], [0, -0.035]]) { x.beginPath(); x.arc(bx + dx * this.cell, by + dy * this.cell, this.cell * 0.028, 0, Math.PI * 2); x.fill(); }
     }
     x.restore();
   }
 
-  drawBoard(x, t, live) {
+  drawOverlays(x, t) {
     const st = this.state;
     const s = this.cell;
-    const [x0, z0, x1, z1] = landRect(st);
-    // locked preview first, then the open land
-    for (const c of this.locked || []) { const [cx, cy] = this.cellXY(c.x, c.z); this.drawTile(x, cx, cy, s, 'G', true); }
-    for (let gx = x0; gx <= x1; gx++) {
-      for (let gz = z0; gz <= z1; gz++) {
-        const [cx, cy] = this.cellXY(gx, gz);
-        this.drawTile(x, cx, cy, s, terrainAt(st, gx, gz), false);
-      }
-    }
-    if (live && this.spots) {
+    if (this.spots) {
       for (const sp of this.spots) {
         const [cx, cy] = this.cellXY(sp.x, sp.z);
         const sz = s * this.spotSize;
-        x.save(); x.setLineDash([s * 0.1, s * 0.07]); x.strokeStyle = INK; x.lineWidth = Math.max(1.5, s * 0.05);
-        roundRect(x, cx + s * 0.14, cy + s * 0.14, sz - s * 0.28, sz - s * 0.28, s * 0.14); x.stroke(); x.restore();
+        x.save(); x.setLineDash([s * 0.08, s * 0.06]); x.strokeStyle = ACCENT; x.lineWidth = Math.max(1.5, s * 0.04);
+        roundRect(x, cx + s * 0.16, cy + s * 0.16, sz - s * 0.32, sz - s * 0.32, s * 0.14); x.stroke(); x.restore();
       }
     }
-    for (const p of st.plants) {
-      if (p.stored || p.wall) continue;
-      if (live && this.ghost && this.ghost.spec.type === 'plant' && this.ghost.spec.plant.id === p.id) { this.drawPlant(x, p, t, 0.25); continue; }
-      this.drawPlant(x, p, t);
-    }
-    if (!live) return;
     if (this.ghost && this.ghost.spec.type === 'plant') {
       const g = this.ghost;
       const ghostPlant = { ...g.spec.plant, x: g.spot.x, z: g.spot.z };
       this.drawPlant(x, ghostPlant, t, 0.6);
       const size = PLANT_MAP[ghostPlant.species].size;
       const [cx, cy] = this.cellXY(g.spot.x, g.spot.z);
-      x.save(); x.lineWidth = Math.max(2, s * 0.07); x.strokeStyle = g.valid ? INK : WARN;
-      roundRect(x, cx + s * 0.04, cy + s * 0.04, s * size - s * 0.08, s * size - s * 0.08, s * 0.22); x.stroke(); x.restore();
+      x.save(); x.lineWidth = Math.max(2, s * 0.05); x.strokeStyle = g.valid ? ACCENT : WARN;
+      roundRect(x, cx + s * 0.07, cy + s * 0.07, s * size - s * 0.14, s * size - s * 0.14, s * 0.2); x.stroke(); x.restore();
     }
     if (this.selected) {
       const p = st.plants.find((q) => q.id === this.selected);
       if (p && !p.stored && !p.wall) {
         const size = PLANT_MAP[p.species].size;
         const [cx, cy] = this.cellXY(p.x, p.z);
-        const k = 1 + Math.sin(t / 160) * 0.02;
-        const w = s * size * k; const o = (s * size - w) / 2;
-        x.save(); x.lineWidth = Math.max(2.5, s * 0.09); x.strokeStyle = INK;
-        roundRect(x, cx + o + s * 0.02, cy + o + s * 0.02, w - s * 0.04, w - s * 0.04, s * 0.24); x.stroke(); x.restore();
+        x.save(); x.lineWidth = Math.max(2, s * 0.05); x.strokeStyle = ACCENT; x.globalAlpha = 0.75 + Math.sin(t / 180) * 0.25;
+        roundRect(x, cx + s * 0.07, cy + s * 0.07, s * size - s * 0.14, s * size - s * 0.14, s * 0.2); x.stroke(); x.restore();
       }
     }
-    // red "!" on plants that will wither soon
-    for (const p of st.plants) {
+    for (const p of st.plants) { // small red "!" on plants that will wither soon
       if (p.stored || p.wall || p.dead) continue;
       const stt = plantStatus(st, p, this.now || Date.now());
       if (!stt.warn) continue;
       const size = PLANT_MAP[p.species].size;
       const [cx, cy] = this.cellXY(p.x + size, p.z);
-      const r = s * 0.17 * (1 + Math.abs(Math.sin(t / (stt.urgent ? 120 : 260))) * 0.15);
+      const r = s * 0.13 * (1 + Math.abs(Math.sin(t / (stt.urgent ? 120 : 260))) * 0.15);
       x.save();
-      x.fillStyle = WARN; x.beginPath(); x.arc(cx - s * 0.16, cy + s * 0.16, r, 0, Math.PI * 2); x.fill();
+      x.fillStyle = WARN; x.beginPath(); x.arc(cx - s * 0.2, cy + s * 0.2, r, 0, Math.PI * 2); x.fill();
       x.fillStyle = '#ffffff'; x.font = `900 ${Math.round(r * 1.4)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(stt.urgent ? '!!' : '!', cx - s * 0.16, cy + s * 0.17);
+      x.fillText(stt.urgent ? '!!' : '!', cx - s * 0.2, cy + s * 0.21);
       x.restore();
     }
   }
 
   drawRain(x, t) {
     x.save();
-    x.strokeStyle = RAIN; x.fillStyle = RAIN; x.lineCap = 'round';
-    x.lineWidth = Math.max(1.5, this.cell * 0.045);
-    const dt = 16;
+    x.strokeStyle = RAIN; x.lineCap = 'round';
+    x.lineWidth = Math.max(1.5, this.cell * 0.04);
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
-      d.y += d.vy * dt;
+      d.y += d.vy * 16;
       if (d.y > this.h + 20) { this.drops.splice(i, 1); continue; }
-      if (d.round) { x.beginPath(); x.arc(d.x, d.y, this.cell * 0.06, 0, Math.PI * 2); x.stroke(); }
-      else { x.beginPath(); x.moveTo(d.x, d.y); x.lineTo(d.x, d.y + d.len); x.stroke(); }
+      x.beginPath();
+      if (d.round) x.arc(d.x, d.y, this.cell * 0.05, 0, Math.PI * 2); else { x.moveTo(d.x, d.y); x.lineTo(d.x, d.y + d.len); }
+      x.stroke();
     }
     for (let i = this.ripples.length - 1; i >= 0; i--) {
       const r = this.ripples[i];
@@ -366,19 +345,40 @@ export class Board {
     x.restore();
   }
 
+  loop() {
+    requestAnimationFrame(this.loop);
+    const x = this.ctx;
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    x.fillStyle = BG;
+    x.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    if (!this.state) return;
+    x.drawImage(this.tileLayer(), 0, 0);
+    x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const t = performance.now();
+    for (const p of this.state.plants) {
+      if (p.stored || p.wall) continue;
+      const moving = this.ghost && this.ghost.spec.type === 'plant' && this.ghost.spec.plant.id === p.id;
+      this.drawPlant(x, p, t, moving ? 0.25 : 1);
+    }
+    this.drawOverlays(x, t);
+    this.drawRain(x, t);
+  }
+
   // A PNG of the open land only (no selection, no warnings), for the camera
   capture() {
     const [x0, z0, x1, z1] = landRect(this.state);
     const cell = 96;
-    const pad = 24;
+    const pad = 28;
     const cv = document.createElement('canvas');
     cv.width = (x1 - x0 + 1) * cell + pad * 2;
     cv.height = (z1 - z0 + 1) * cell + pad * 2;
     const x = cv.getContext('2d');
-    x.fillStyle = '#ffffff'; x.fillRect(0, 0, cv.width, cv.height);
+    x.fillStyle = BG; x.fillRect(0, 0, cv.width, cv.height);
     const saved = { cell: this.cell, ox: this.ox, oy: this.oy, locked: this.locked };
     this.cell = cell; this.ox = pad - x0 * cell; this.oy = pad - z0 * cell; this.locked = [];
-    this.drawBoard(x, performance.now() + 1e6, false);
+    this.drawTiles(x);
+    const t = performance.now() + 1e6;
+    for (const p of this.state.plants) if (!p.stored && !p.wall) this.drawPlant(x, p, t);
     Object.assign(this, saved);
     return cv.toDataURL('image/png');
   }

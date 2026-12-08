@@ -1,9 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#ffffff"/>
-  <rect x="34" y="34" width="444" height="444" rx="92" fill="none" stroke="#111111" stroke-width="26"/>
-  <path d="M256 104 C214 176 160 226 160 286 a96 96 0 0 0 192 0 C352 226 298 176 256 104z" fill="none" stroke="#111111" stroke-width="26" stroke-linejoin="round"/>
-  <path d="M256 344 v-62" fill="none" stroke="#111111" stroke-width="22" stroke-linecap="round"/>
-  <path d="M256 296 c-34 0 -52 -20 -52 -44 c30 0 50 16 52 44z" fill="none" stroke="#111111" stroke-width="18" stroke-linejoin="round"/>
-  <path d="M256 282 c32 0 50 -22 50 -46 c-28 0 -48 18 -50 46z" fill="none" stroke="#111111" stroke-width="18" stroke-linejoin="round"/>
-  <path d="M120 120 v30 M392 136 v30" stroke="#2f7cf6" stroke-width="18" stroke-linecap="round"/>
+  <rect width="512" height="512" rx="112" fill="#e8e8e8"/>
+  <path d="M256 112 C216 182 166 230 166 288 a90 90 0 0 0 180 0 C346 230 296 182 256 112z" fill="none" stroke="#2b2b2b" stroke-width="20" stroke-linejoin="round"/>
+  <path d="M256 340 v-56" fill="none" stroke="#2b2b2b" stroke-width="18" stroke-linecap="round"/>
+  <path d="M256 296 c-30 0 -46 -18 -46 -40 c26 0 44 14 46 40z" fill="none" stroke="#009087" stroke-width="15" stroke-linejoin="round"/>
+  <path d="M256 284 c28 0 44 -20 44 -42 c-24 0 -42 16 -44 42z" fill="none" stroke="#009087" stroke-width="15" stroke-linejoin="round"/>
+  <path d="M132 128 v28 M380 142 v28" stroke="#2f7cf6" stroke-width="16" stroke-linecap="round"/>
 </svg>

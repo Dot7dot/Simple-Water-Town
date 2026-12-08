@@ -1,7 +1,7 @@
 # 簡單喝水小鎮 Simple Water Town
 
-[喝水小鎮 Water Town](https://github.com/Dot7dot/Water-Town) 的簡潔版：黑白線條風格、從上往下俯瞰的 2D 格子地。每喝一次水，就會下起藍色的線條雨灌溉植物。
-A minimal black-and-white take on Water Town: a top-down 2D grid where every drink brings a little blue rain.
+[喝水小鎮 Water Town](https://github.com/Dot7dot/Water-Town) 的極簡版：柔和的灰色立體風格（參考 [uiverse.io · shah1345/spicy-liger-32](https://uiverse.io/shah1345/spicy-liger-32)）、從上往下俯瞰的 2D 格子地、線條植物圖示。每喝一次水，就會下起藍色的線條雨灌溉植物。
+A minimal, soft-grey take on Water Town: a top-down 2D grid of line-art plants where every drink brings a little blue rain.
 
 可以直接用手機瀏覽器打開，也能「加入主畫面」當作 App 使用（PWA，離線也能用，資料存在手機裡）。
 
@@ -17,7 +17,7 @@ A minimal black-and-white take on Water Town: a top-down 2D grid where every dri
 
 | | 喝水小鎮 | 簡單喝水小鎮 |
 |---|---|---|
-| 畫面 | 3D 彩色漂浮小島 | 黑白線條、2D 俯瞰格子 |
+| 畫面 | 3D 彩色漂浮小島 | 極簡灰色立體風格、2D 俯瞰格子（水是淡藍色格子） |
 | 下雨 | 3D 水滴 | 藍色線條與小圓圈 |
 | 植物 | 3D 模型 | 線條圖示（`assets/plants/`），還沒有圖示的植物先顯示 **X** |
 | 建築、種子、水源幣、商店、背包 | 有 | 沒有 |
@@ -43,7 +43,7 @@ A minimal black-and-white take on Water Town: a top-down 2D grid where every dri
 
 ```
 index.html            App 外殼與載入畫面
-css/app.css           黑白線條風格
+css/app.css           極簡灰色立體風格（凸起 = 柔和雙陰影、按下 = 內陰影、滑過時青綠色填滿）
 js/main.js            啟動（先顯示載入畫面）
 js/app.js             UI 控制器（喝水、移動植物、日記、圖鑑、設定、拍照、領地切換）
 js/board.js           2D 俯瞰格子地（Canvas）：地形、植物圖示、藍色雨、驚嘆號、截圖
