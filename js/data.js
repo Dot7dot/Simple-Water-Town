@@ -14,7 +14,13 @@ export const SPROUT_EVERY_ML = 500;   // a new natural sprout every 500 ml (effe
 export const LEAF_EVERY_ML = 100;     // one more leaf every 100 ml (effective)
 export const PERFECT_MIN = 0.9;       // perfect range = 90% .. 150% of the goal
 export const PERFECT_MAX = 1.5;
-export const DIE_AFTER_DRY_DAYS = 3;  // three full days without drinking -> plant dies
+export const DIE_AFTER_DRY_DAYS = 3;  // three full days without drinking -> plant withers
+// Water intoxication (hyponatremia): healthy kidneys clear only about 0.8-1.0 L of water per hour,
+// and serious cases are reported after roughly 6 L or more within a few hours.
+export const DAILY_WATER_LIMIT = 6000; // ml of all fluids per day; past this, land plants rot
+export const LIMIT_WARN_MARGIN = 1000; // red warning when the day's total is within 1000 ml of the cap
+export const HOURLY_WATER_LIMIT = 1000; // ml within 60 minutes: kidneys can't keep up beyond this
+export const ROT_EVERY_ML = 100;        // past the cap, every 100 ml rots one land plant
 export const SEED_PRICE = 6; // unused: there are no seeds in Simple Water Town
 
 // Terrain of a new town. G = grass, W = water, S = sand.

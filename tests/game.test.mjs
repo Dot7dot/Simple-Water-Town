@@ -137,6 +137,82 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   for (const id of r3.newSpecies) assert.ok(!r2.newSpecies.includes(id));
 }
 
+/* ---------------------------------------------------- withering, rescue and humus */
+{
+  const s = G.createInitialState(now);
+  const w = G.addBottle(s, { name: 'x', capacity: 300, icon: 'cup' });
+  G.drink(s, w.id, 'water', now);
+  G.processDays(s, now + 4 * DAY);
+  const fern = s.plants.find((p) => p.species === 'fern');
+  assert.equal(G.plantStatus(s, fern, now + 4 * DAY).withered, true, 'three dry days: withered');
+  assert.equal(G.plantStage(fern), 'dead');
+  const r = G.drink(s, w.id, 'water', now + 4 * DAY + H);
+  assert.ok(r.revived.some((p) => p.id === fern.id), 'a drink within 24h saves it');
+  assert.equal(fern.dead, false);
+  assert.equal(G.plantStage(fern) === 'dead' || G.plantStage(fern) === 'rotten', false);
+
+  const s2 = G.createInitialState(now);
+  const w2 = G.addBottle(s2, { name: 'x', capacity: 300, icon: 'cup' });
+  G.drink(s2, w2.id, 'water', now);
+  G.processDays(s2, now + 4 * DAY);
+  assert.ok(s2.plants.every((p) => p.dead && !p.rotten), 'withered');
+  G.processDays(s2, now + 5 * DAY);
+  assert.ok(s2.plants.every((p) => p.rotten), '24h later without a drink: humus');
+  assert.equal(G.plantStage(s2.plants[0]), 'rotten');
+  assert.equal(s2.diary[G.dayKey(now + 4 * DAY)].rotted, s2.plants.length);
+  const humusIds = s2.plants.map((p) => p.id);
+  const r2 = G.drink(s2, w2.id, 'water', now + 5 * DAY + H);
+  assert.equal(r2.revived.length, 0, 'humus cannot be saved');
+  assert.ok(s2.plants.filter((p) => humusIds.includes(p.id)).every((p) => p.rotten));
+  // humus keeps its tile until it is removed
+  const hum = s2.plants[0];
+  assert.equal(G.canPlacePlant(s2, 'clover', { x: hum.x, z: hum.z }), false);
+  G.removePlant(s2, hum.id);
+  assert.ok(!s2.plants.some((p) => p.id === hum.id));
+
+  // old saves: plants that withered more than a day ago have rotted
+  const old = G.createInitialState(now);
+  old.plants[0].dead = true; old.plants[0].diedOn = '2020-01-01';
+  old.plants[1].dead = true; delete old.plants[1].diedOn;
+  G.migrate(old);
+  assert.ok(old.plants[0].rotten && old.plants[1].rotten);
+}
+
+/* ---------------------------------------------------- water intoxication limits */
+{
+  const s = G.createInitialState(now);
+  s.landLevel = MAX;
+  const w = G.addBottle(s, { name: 'L', capacity: 1000, icon: 'jug' });
+  let t = now;
+  for (let i = 0; i < 4; i++) { t += 2 * H; G.drink(s, w.id, 'water', t); }
+  let info = G.limitInfo(s, t);
+  assert.equal(info.today, 4000); assert.equal(info.warn, false);
+  t += 2 * H; const r5 = G.drink(s, w.id, 'drink', t);
+  assert.equal(r5.limit.today, 5000, 'beverages count fully toward the limit');
+  assert.equal(r5.limit.warn, true, 'red warning within 1000 ml of the cap');
+  assert.equal(r5.limit.left, 1000);
+  assert.equal(r5.rotted.length, 0);
+  t += 2 * H; const r6 = G.drink(s, w.id, 'water', t);
+  assert.equal(r6.limit.over, false); assert.equal(r6.rotted.length, 0, 'exactly at the cap is still ok');
+  const aquaticBefore = s.plants.filter((p) => G.PLANT_MAP[p.species].habitat.includes('water')).map((p) => p.id);
+  const landAlive = s.plants.filter((p) => !p.dead && !G.PLANT_MAP[p.species].habitat.includes('water')).length;
+  t += 2 * H; const r7 = G.drink(s, w.id, 'water', t, () => 0.1);
+  assert.equal(r7.limit.over, true);
+  const landLeft = s.plants.filter((p) => !p.rotten && !G.PLANT_MAP[p.species].habitat.includes('water')).length;
+  assert.ok(landAlive > 0);
+  assert.ok(r7.rotted.length === 10 || (r7.rotted.length < 10 && landLeft === 0), 'every 100 ml past the cap rots a land plant');
+  for (const p of r7.rotted) { assert.ok(p.rotten); assert.equal(p.rotCause, 'flood'); assert.ok(!aquaticBefore.includes(p.id), 'water plants are spared'); }
+  // drinking fast: more than 1000 ml in one hour
+  const s3 = G.createInitialState(now);
+  const b3 = G.addBottle(s3, { name: 'M', capacity: 700, icon: 'sport' });
+  const a = G.drink(s3, b3.id, 'water', now);
+  assert.equal(a.limit.fast, false);
+  const b = G.drink(s3, b3.id, 'water', now + 30 * 60e3);
+  assert.equal(b.limit.hour, 1400); assert.equal(b.limit.fast, true, 'kidneys clear only about 1 L per hour');
+  assert.equal(G.limitInfo(s3, now + 2 * H).fast, false, 'an hour later it is fine again');
+  assert.equal(G.limitInfo(s3, now, 700).hour, 1400, 'preview of the next drink');
+}
+
 /* ---------------------------------------------------- save / load / reminder */
 {
   const s = G.createInitialState(now);

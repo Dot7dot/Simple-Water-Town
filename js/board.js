@@ -41,7 +41,7 @@ export function preloadIcons() {
 export const iconURL = (species) => (PLANT_ICONS.has(species) ? `assets/plants/${species}.png` : null);
 
 // icon size as a share of the tile, by growth stage (kept small so the tiles breathe)
-const STAGE_SIZE = { mound: 0.4, sprout: 0.4, young: 0.48, mature: 0.56, bloom: 0.58, fruit: 0.6, dead: 0.5 };
+const STAGE_SIZE = { rotten: 0.5, mound: 0.4, sprout: 0.4, young: 0.48, mature: 0.56, bloom: 0.58, fruit: 0.6, dead: 0.5 };
 
 function roundRect(x, c, y, w, h, r) {
   x.beginPath();
@@ -68,6 +68,8 @@ export class Board {
     this.drops = [];
     this.ripples = [];
     this.pops = new Map();
+    this.puffs = [];
+    this.labels = { clear: 'Tap to clear' };
     this.bounceAt = 0;
     this.canvas.addEventListener('pointerup', (e) => this.handleTap(e));
     window.addEventListener('resize', () => this.resize());
@@ -163,6 +165,12 @@ export class Board {
 
   sparkle(id) { this.pops.set(id, performance.now()); }
 
+  // a soft grey puff where humus was cleared away
+  puff(x, z) {
+    const [cx, cy] = this.cellXY(x + 0.5, z + 0.5);
+    this.puffs.push({ x: cx, y: cy, t: performance.now() });
+  }
+
   /* ------------------------------------------------------------- tiles */
   // one tile: raised (land) or recessed (water), with the soft double shadow
   drawTile(x, cx, cy, s, terrain, locked) {
@@ -247,6 +255,23 @@ export class Board {
     if (t < this.bounceAt + 600 && t > this.bounceAt) sy = 1 - Math.sin(((t - this.bounceAt) / 600) * Math.PI) * 0.08;
     const w = s * k; const h = s * k * sy;
     const ix = cx + (s - w) / 2; const iy = cy + (s - h) / 2 + (s * k - h) / 2;
+    if (stage === 'rotten') { // humus: a dark little heap of rotten leaves
+      const mx = cx + s / 2; const my = cy + s * 0.56; const rw = w * 0.55; const rh = w * 0.3;
+      x.save();
+      x.globalAlpha = alpha;
+      x.fillStyle = '#4a443e';
+      x.beginPath();
+      x.moveTo(mx - rw, my + rh * 0.4);
+      x.bezierCurveTo(mx - rw, my - rh * 0.9, mx - rw * 0.2, my - rh * 1.4, mx + rw * 0.15, my - rh);
+      x.bezierCurveTo(mx + rw * 0.6, my - rh * 1.3, mx + rw * 1.05, my - rh * 0.3, mx + rw, my + rh * 0.4);
+      x.closePath(); x.fill();
+      x.fillStyle = '#7d7468';
+      for (const [dx, dy, r] of [[-0.35, -0.2, 0.08], [0.2, -0.45, 0.06], [0.45, 0.05, 0.07], [-0.05, 0.15, 0.05]]) {
+        x.beginPath(); x.arc(mx + dx * rw, my + dy * rh * 2, rw * r * 1.6, 0, Math.PI * 2); x.fill();
+      }
+      x.restore();
+      return;
+    }
     if (stage === 'mound' || (p.dead && p.mound)) { // a little bump in the soil: something is about to grow
       const mx = cx + s / 2; const base = cy + s * 0.6; const half = w * 0.55; const top = base - w * 0.42 * sy;
       x.save();
@@ -321,9 +346,37 @@ export class Board {
         roundRect(x, cx + s * 0.07, cy + s * 0.07, s * size - s * 0.14, s * size - s * 0.14, s * 0.2); x.stroke(); x.restore();
       }
     }
-    for (const p of st.plants) { // small red "!" on plants that will wither soon
-      if (p.stored || p.wall || p.dead) continue;
+    // humus: a small tap badge on each; the first one also gets a "tap to clear" tag beside it
+    let tagged = false;
+    for (const p of st.plants) {
+      if (!p.rotten || p.stored || p.wall) continue;
+      const [cx, cy] = this.cellXY(p.x, p.z);
+      const pulse = 1 + Math.sin(t / 300) * 0.08;
+      const br = s * 0.12 * pulse;
+      x.save();
+      x.fillStyle = '#2b2b2b'; x.beginPath(); x.arc(cx + s * 0.8, cy + s * 0.2, br, 0, Math.PI * 2); x.fill();
+      x.strokeStyle = '#ffffff'; x.lineWidth = Math.max(1, s * 0.022); x.lineCap = 'round';
+      x.beginPath(); x.arc(cx + s * 0.8, cy + s * 0.2, br * 0.42, 0, Math.PI * 2); x.stroke();
+      x.restore();
+      if (!tagged) tagged = { cx, cy };
+    }
+    if (tagged) { // drawn after every badge so it sits on top
+      const { cx, cy } = tagged;
+      const fs = Math.max(9, s * 0.17);
+      x.save();
+      x.font = `800 ${fs}px Nunito, "PingFang TC", "Noto Sans TC", sans-serif`;
+      const tw = x.measureText(this.labels.clear).width;
+      const bw = tw + fs * 1.1; const bh = fs * 1.6;
+      const bx = Math.min(cx + s * 0.95, this.w - bw - 4); const by = cy + s * 0.2 - bh / 2 + Math.sin(t / 300) * s * 0.03;
+      x.globalAlpha = 0.93 + Math.sin(t / 300) * 0.07;
+      x.fillStyle = '#2b2b2b'; roundRect(x, bx, by, bw, bh, bh / 2); x.fill();
+      x.fillStyle = '#ffffff'; x.textBaseline = 'middle'; x.fillText(this.labels.clear, bx + fs * 0.55, by + bh / 2 + 0.5);
+      x.restore();
+    }
+    for (const p of st.plants) { // small red "!" on plants that will wither soon, "!!" on withered ones
+      if (p.stored || p.wall || p.rotten) continue;
       const stt = plantStatus(st, p, this.now || Date.now());
+      if (p.dead) { stt.warn = true; stt.urgent = true; }
       if (!stt.warn) continue;
       const size = PLANT_MAP[p.species].size;
       const [cx, cy] = this.cellXY(p.x + size, p.z);
@@ -332,6 +385,20 @@ export class Board {
       x.fillStyle = WARN; x.beginPath(); x.arc(cx - s * 0.2, cy + s * 0.2, r, 0, Math.PI * 2); x.fill();
       x.fillStyle = '#ffffff'; x.font = `900 ${Math.round(r * 1.4)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
       x.fillText(stt.urgent ? '!!' : '!', cx - s * 0.2, cy + s * 0.21);
+      x.restore();
+    }
+  }
+
+  drawPuffs(x, t) {
+    for (let i = this.puffs.length - 1; i >= 0; i--) {
+      const f = this.puffs[i];
+      const e = (t - f.t) / 600;
+      if (e >= 1) { this.puffs.splice(i, 1); continue; }
+      x.save(); x.globalAlpha = 1 - e; x.fillStyle = '#b3aca3';
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        x.beginPath(); x.arc(f.x + Math.cos(a) * this.cell * 0.35 * e, f.y + Math.sin(a) * this.cell * 0.35 * e, this.cell * 0.07 * (1 - e * 0.5), 0, Math.PI * 2); x.fill();
+      }
       x.restore();
     }
   }
@@ -376,6 +443,7 @@ export class Board {
       this.drawPlant(x, p, t, moving ? 0.25 : 1);
     }
     this.drawOverlays(x, t);
+    this.drawPuffs(x, t);
     this.drawRain(x, t);
   }
 

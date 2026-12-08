@@ -152,6 +152,9 @@ body.thirsty-mode .brand-logo { background-image: url('../icons/icon-thirsty.svg
 
 .drink-nudge { align-self: center; display: flex; align-items: center; gap: 8px; padding: 7px 16px; border-radius: 999px; background: var(--yellow); color: var(--ink); font-weight: 800; font-size: 13px; box-shadow: 4px 4px 10px #c9b86a, -4px -4px 10px #fff; }
 .drink-nudge img { width: 20px; height: 20px; border-radius: 6px; }
+.limit-banner { align-self: stretch; display: flex; align-items: flex-start; gap: 8px; padding: 8px 14px; border-radius: 12px; background: #fdecec; color: var(--red); font-weight: 800; font-size: 12.5px; line-height: 1.45; box-shadow: var(--raise-sm); }
+.limit-banner .bang { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; background: var(--red); color: #fff; font-size: 12px; animation: pulse 1s infinite; }
+.limit-note { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 0; padding: 8px 12px; border-radius: 12px; background: #fdecec; color: var(--red); font-size: 12.5px; font-weight: 800; line-height: 1.45; }
 .thirst-banner { align-self: center; display: flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; background: var(--bg); color: var(--red); font-weight: 800; font-size: 13px; box-shadow: var(--raise-sm); }
 .thirst-banner .bang { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--red); color: #fff; font-size: 12px; animation: pulse 1s infinite; }
 
