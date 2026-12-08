@@ -33,7 +33,15 @@ A minimal, soft-grey take on Water Town: a top-down 2D grid of line-art plants w
 
 鳶尾花、蘋果樹、大橡樹、赫蕉、玉米、可可樹、神木木棉、巨型管蟲、腦珊瑚、海葵、管狀海綿、硨磲貝、桌形珊瑚
 
-要補圖示時，把 128×128 的透明背景 PNG 放到 `assets/plants/<植物 id>.png`，再把 id 加進 `PLANT_ICONS`（以及 `sw.js` 的離線清單）即可。
+所有圖示的線條粗細都統一成同一個寬度：`tools/normalize_icons.py` 會從原始圖示表（`assets/icon-sources/`）裁出每個圖示，找出線條的中心線，再用同一支圓頭筆重新描一次（花心圓點、實心小葉片這類實心部分會保留）。
+
+```
+pip install scikit-image pillow numpy
+python3 tools/normalize_icons.py            # 重新產生 assets/plants/*.png
+python3 tools/normalize_icons.py --width 8  # 調整線條粗細（128×128 時的像素，預設 7.5）
+```
+
+要補新圖示時，把它加進圖示表（或新的圖示表），在工具的 `ICONS` 加上對應，再把植物 id 加進 `js/data.js` 的 `PLANT_ICONS` 和 `sw.js` 的離線清單即可。
 
 ## 和喝水小鎮放在同一個網域
 
@@ -50,6 +58,8 @@ js/board.js           2D 俯瞰格子地（Canvas）：地形、植物圖示、�
 js/game.js            遊戲規則（與喝水小鎮相同，可在 Node 測試）
 js/data.js            植物 / 水壺 / 小知識資料（沒有建築）
 js/realmdata.js       熱帶雨林與海底的地形與植物
-assets/plants/        植物線條圖示
+assets/plants/        植物線條圖示（統一線寬）
+assets/icon-sources/  原始圖示表
+tools/                統一圖示線寬的工具
 tests/game.test.mjs   規則測試
 ```
