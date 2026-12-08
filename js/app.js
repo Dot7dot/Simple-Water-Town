@@ -356,10 +356,18 @@ function doDrink(bid, type) {
   setTimeout(() => {
     board.sync(R(), now());
     const cur = res.realms[realmId()] || res;
-    cur.sprouts.forEach((p, i) => setTimeout(() => {
+    // mounds watered by this drink grow into their plant
+    cur.revealed.forEach((p, i) => setTimeout(() => {
       board.sparkle(p.id);
-      toast(t('newSprout', { name: plantName(p.species) }), { icon: plantImg(p.species, 'ti-img') });
+      toast(t('moundGrew', { name: plantName(p.species) }), { icon: plantImg(p.species, 'ti-img') });
     }, i * 450));
+    // and new little mounds appear in the soil
+    if (cur.sprouts.length) {
+      setTimeout(() => {
+        cur.sprouts.forEach((p) => board.sparkle(p.id));
+        toast(t('newMounds', { n: cur.sprouts.length }), { icon: ICON.mound });
+      }, cur.revealed.length * 450);
+    }
     if (cur.land) {
       confetti(60);
       toast(t('landUnlocked', { n: cur.land.cells, size: `${G.landProgress(R()).size.w}×${G.landProgress(R()).size.h}` }), { icon: ICON.grid, ms: 4200 });
@@ -369,11 +377,13 @@ function doDrink(bid, type) {
     const others = Object.entries(res.realms).filter(([id]) => id !== realmId());
     const parts = others.map(([id, r]) => {
       const bits = [];
-      if (r.sprouts.length) bits.push(t('otherSprouts', { n: r.sprouts.length }));
+      if (r.revealed.length) bits.push(t('otherGrew', { n: r.revealed.length }));
+      if (r.sprouts.length) bits.push(t('otherMounds', { n: r.sprouts.length }));
       if (r.land) bits.push(t('otherLand'));
       return bits.length ? `${L(REALM_MAP[id].short)} ${bits.join('、')}` : '';
     }).filter(Boolean);
-    if (parts.length) setTimeout(() => toast(parts.join(' · '), { icon: ICON.grid, ms: 3200 }), cur.sprouts.length * 450 + 300);
+    if (parts.length) setTimeout(() => toast(parts.join(' · '), { icon: ICON.grid, ms: 3200 }), (cur.revealed.length + 1) * 450 + 300);
+    if (res.newSpecies.length) setTimeout(() => showUnlockCards(res.newSpecies), (cur.revealed.length + 1) * 450 + 2200);
     if (res.reachedGoal) { confetti(); toast(t('goalReached'), { icon: ICON.star, ms: 3500 }); }
     if (res.newRealms.length) setTimeout(() => { renderHUD(); maybeRealmIntro(); }, 1600);
   }, 900);
@@ -470,6 +480,7 @@ function renderInfo() {
   const card = $('#infoCard');
   const p = selected && R().plants.find((x) => x.id === selected);
   if (!p) { deselect(); return; }
+  if (p.mound) { renderMoundInfo(card, p); return; }
   const sp = PLANT_MAP[p.species];
   const st = G.plantStatus(R(), p, now());
   const lines = [];
@@ -498,6 +509,23 @@ function renderInfo() {
   $('#drinkBtn').hidden = true;
 }
 
+// a little mound: we don't know yet what will grow
+function renderMoundInfo(card, p) {
+  const st = G.plantStatus(R(), p, now());
+  card.innerHTML = `
+    <div class="info-head"><div class="info-pic">${ICON.mound}</div>
+      <div><div class="info-title">${t('moundName')}</div>
+      <div class="info-sub">${p.dead ? t('deadInfo') : t('moundSub')}</div></div>
+      <button class="icon-btn info-close" data-i="close" aria-label="${t('close')}">${ICON.close}</button></div>
+    <div class="info-lines">${p.dead ? '' : st.warn ? `<span class="pill red">${t('daysDry', { n: st.daysDry })}</span>` : `<span class="pill">${t('stage_mound')}</span>`}</div>
+    <div class="info-actions">
+      ${p.dead ? '' : `<button class="btn sm" data-i="move">${ICON.move}${t('move')}</button>`}
+      <button class="btn ghost sm${p.dead ? ' danger' : ''}" data-i="remove">${ICON.trash}${t('remove')}</button>
+    </div>`;
+  if (card.hidden) { card.hidden = false; card.classList.remove('animate__fadeInUp'); void card.offsetWidth; card.classList.add('animate__animated', 'animate__fadeInUp', 'animate__faster'); }
+  $('#drinkBtn').hidden = true;
+}
+
 async function onInfoClick(e) {
   const a = e.target.closest('[data-i]')?.dataset.i;
   if (!a || !selected) return;
@@ -506,7 +534,7 @@ async function onInfoClick(e) {
   const p = R().plants.find((x) => x.id === id);
   if (a === 'move') startPlacing(id);
   if (a === 'remove') {
-    if (await confirmBox(p.dead ? t('removeDeadQ') : t('removePlantQ'), { danger: true, okText: t('remove') })) {
+    if (await confirmBox(p.dead ? t('removeDeadQ') : p.mound ? t('removeMoundQ') : t('removePlantQ'), { danger: true, okText: t('remove') })) {
       G.removePlant(R(), id); save(); deselect(); renderAll();
     }
   }
@@ -750,29 +778,77 @@ function openDayDetail(day) {
     <div class="row end" style="margin-top:14px"><button class="btn sm" data-close>${t('close')}</button></div>`);
 }
 
-function openDexDetail(id) {
+/* ---------------------------------------------------------------- plant cards (flip to read) */
+// Front: the plant. Back: its introduction. Tap to turn over (after uiverse.io Praashoo7/black-lizard-62).
+function plantCardHTML(id, kicker) {
   const x = PLANT_MAP[id];
   const disc = state.discovered.plants[id];
   const realm = x.realm || 'town';
   const rows = [
-    [t('realmLabel'), L(REALM_MAP[realm].name)],
     [t('habitat'), x.habitat.map((h) => habText(h, realm)).join('、')],
     [t('tiersLabel'), x.tiers.map((k) => L(TIERS[k].name)).join(' / ')],
     [t('size'), `${x.size}×${x.size}`],
   ];
   const feats = [x.bloom ? t('canBloom') : '', x.fruit ? t('canFruit') : ''].filter(Boolean).join(' / ');
   if (feats) rows.push([t('growth'), feats]);
-  if (disc) rows.push([t('inCityLabel'), t('inCity', { n: G.allPlants(state).filter((p) => p.species === id && !p.dead).length })]);
-  rows.push([t('dateLabel'), disc ? t('discoveredOn', { d: fmtDay(disc) }) : t('notDiscovered')]);
-  openModal(`
-    <div class="dex-detail ${disc ? '' : 'locked'}">
-      <div class="dex-pic">${plantImg(id)}</div>
-      <h2>${esc(disc ? L(x.name) : t('unknown'))}</h2>
-      <p>${esc(disc ? L(x.desc) : `${t('hint')}：${x.habitat.map((h) => habText(h, realm)).join('、')}`)}</p>
-      ${PLANT_ICONS.has(id) ? '' : `<p class="note">${t('noIconYet')}</p>`}
-      <div class="kv">${rows.map(([k, v]) => `<div><b>${esc(k)}</b><span>${esc(v)}</span></div>`).join('')}</div>
-      <div class="row end" style="margin-top:14px"><button class="btn sm" data-close>${t('close')}</button></div>
+  if (disc) {
+    rows.push([t('inCityLabel'), t('inCity', { n: G.allPlants(state).filter((p) => p.species === id && !p.dead && !p.mound).length })]);
+    rows.push([t('dateLabel'), fmtDay(disc)]);
+  }
+  const name = disc ? L(x.name) : t('unknown');
+  return `
+    <button class="flip-card${disc ? '' : ' locked'}" type="button" aria-label="${esc(t('tapToFlip'))}">
+      <span class="flip-card-inner">
+        <span class="flip-card-front">
+          <span class="fc-kicker">${esc(kicker)}</span>
+          <span class="fc-pic">${plantImg(id)}</span>
+          <span class="fc-name">${esc(name)}</span>
+          <span class="fc-realm">${esc(L(REALM_MAP[realm].name))}${PLANT_ICONS.has(id) ? '' : ` · ${esc(t('noIconShort'))}`}</span>
+          <span class="fc-hint">${ICON.flip}${esc(t('tapToFlip'))}</span>
+        </span>
+        <span class="flip-card-back">
+          <span class="fc-kicker">${esc(name)}</span>
+          <span class="fc-desc">${esc(disc ? L(x.desc) : t('lockedCardDesc'))}</span>
+          <span class="fc-rows">${rows.map(([k, v]) => `<span><b>${esc(k)}</b><i>${esc(v)}</i></span>`).join('')}</span>
+          <span class="fc-hint">${ICON.flip}${esc(t('tapToFlipBack'))}</span>
+        </span>
+      </span>
+    </button>`;
+}
+function bindFlip(root) {
+  root.addEventListener('click', (e) => {
+    const c = e.target.closest('.flip-card');
+    if (c) { c.classList.toggle('flipped'); haptic(8); }
+  });
+}
+
+// "You unlocked a new plant!" — one card at a time
+function showUnlockCards(ids) {
+  const queue = [...new Set(ids)];
+  const next = () => {
+    const id = queue.shift();
+    if (!id) return;
+    const m = openModal(`
+      <div class="unlock">
+        <h2>${t('unlockTitle')}</h2>
+        <p class="note">${t('unlockSub')}</p>
+        <div class="card-stage animate__animated animate__zoomIn">${plantCardHTML(id, t('newPlant'))}</div>
+        <button class="btn primary block" data-close>${queue.length ? t('nextCard', { n: queue.length }) : t('ok')}</button>
+      </div>`, { onClose: () => setTimeout(next, 250) });
+    m.el.classList.add('card-modal');
+    bindFlip(m.el);
+  };
+  next();
+}
+
+function openDexDetail(id) {
+  const m = openModal(`
+    <div class="unlock">
+      <div class="card-stage">${plantCardHTML(id, t('plantDex'))}</div>
+      <button class="btn block" data-close>${t('close')}</button>
     </div>`);
+  m.el.classList.add('card-modal');
+  bindFlip(m.el);
 }
 
 function maybeMorningReview() {

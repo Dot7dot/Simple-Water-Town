@@ -41,7 +41,7 @@ export function preloadIcons() {
 export const iconURL = (species) => (PLANT_ICONS.has(species) ? `assets/plants/${species}.png` : null);
 
 // icon size as a share of the tile, by growth stage (kept small so the tiles breathe)
-const STAGE_SIZE = { sprout: 0.4, young: 0.48, mature: 0.56, bloom: 0.58, fruit: 0.6, dead: 0.5 };
+const STAGE_SIZE = { mound: 0.4, sprout: 0.4, young: 0.48, mature: 0.56, bloom: 0.58, fruit: 0.6, dead: 0.5 };
 
 function roundRect(x, c, y, w, h, r) {
   x.beginPath();
@@ -247,6 +247,21 @@ export class Board {
     if (t < this.bounceAt + 600 && t > this.bounceAt) sy = 1 - Math.sin(((t - this.bounceAt) / 600) * Math.PI) * 0.08;
     const w = s * k; const h = s * k * sy;
     const ix = cx + (s - w) / 2; const iy = cy + (s - h) / 2 + (s * k - h) / 2;
+    if (stage === 'mound' || (p.dead && p.mound)) { // a little bump in the soil: something is about to grow
+      const mx = cx + s / 2; const base = cy + s * 0.6; const half = w * 0.55; const top = base - w * 0.42 * sy;
+      x.save();
+      x.globalAlpha = alpha * (p.dead ? 0.35 : 1);
+      x.beginPath(); x.moveTo(mx - half, base);
+      x.bezierCurveTo(mx - half * 0.55, top, mx + half * 0.55, top, mx + half, base);
+      x.closePath();
+      x.fillStyle = '#d3cfc7'; x.fill();
+      x.lineWidth = Math.max(1.5, this.cell * 0.035); x.lineCap = 'round'; x.lineJoin = 'round';
+      x.strokeStyle = INK; x.beginPath(); x.moveTo(mx - half, base);
+      x.bezierCurveTo(mx - half * 0.55, top, mx + half * 0.55, top, mx + half, base); x.stroke();
+      x.beginPath(); x.moveTo(mx - half * 1.25, base); x.lineTo(mx + half * 1.25, base); x.stroke();
+      x.restore();
+      return;
+    }
     x.save();
     x.globalAlpha = alpha * (p.dead ? 0.3 : 0.88);
     if (stage === 'sprout' && !p.dead) {
