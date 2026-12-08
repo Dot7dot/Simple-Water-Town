@@ -1,7 +1,7 @@
 // Offline cache for Simple Water Town. Bump VERSION when files change.
 // Water Town lives on the same github.io domain, so this worker only ever touches caches named "swt-…".
 const PREFIX = 'swt-';
-const VERSION = `${PREFIX}v6`;
+const VERSION = `${PREFIX}v7`;
 const PLANTS = [
   '_sprout', 'duckweed', 'waterlily', 'lotus', 'fern', 'reed', 'mushroom', 'willow', 'clover', 'dandelion', 'pine', 'berry',
   'tulip', 'sunflower', 'sakura', 'cactus', 'barrel', 'aloe', 'succulent', 'palm', 'giantlily', 'hyacinth', 'treefern',
