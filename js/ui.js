@@ -93,7 +93,7 @@ export function floatText(html, x, y) {
 }
 
 export function confetti(n = 60) {
-  const colors = ['#111111', '#2f7cf6', '#111111', '#bdbdbd'];
+  const colors = ['#009087', '#2f7cf6', '#c5c5c5', '#ffffff'];
   for (let i = 0; i < n; i++) {
     const c = document.createElement('i');
     c.className = 'confetti';

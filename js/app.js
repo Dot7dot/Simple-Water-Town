@@ -251,7 +251,7 @@ function maybeRealmIntro() {
       <p class="note" style="text-align:left">${esc(t('realmIntroHow'))}</p>
     </div>
     <div class="row"><button class="btn ghost block" data-close>${t('later')}</button>
-    <button class="btn block" data-a="go">${t('realmGo')}</button></div>`, { onClose: () => { state.realmIntroSeen[id] = true; save(); setTimeout(maybeRealmIntro, 300); } });
+    <button class="btn primary block" data-a="go">${t('realmGo')}</button></div>`, { onClose: () => { state.realmIntroSeen[id] = true; save(); setTimeout(maybeRealmIntro, 300); } });
   m.el.addEventListener('click', (e) => {
     if (!e.target.closest('[data-a="go"]')) return;
     m.close();
@@ -279,7 +279,7 @@ function renderThirstIcon() {
   iconWasThirsty = on;
   const fav = $('#favicon');
   if (fav) fav.href = on ? 'icons/icon-thirsty.svg' : 'icons/icon.svg';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', on ? '#ffd84d' : '#ffffff');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', on ? '#ffd84d' : '#e8e8e8');
   try {
     if (on && navigator.setAppBadge) navigator.setAppBadge().catch(() => {});
     if (!on && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});
@@ -308,7 +308,7 @@ function openDrink() {
     </div>
     <p class="note" id="halfNote">${t('drinkHalf')}</p>
     <div class="bottle-grid" id="bottleGrid"></div>
-    <button class="btn block big" id="gulpBtn"></button>`);
+    <button class="btn primary block big" id="gulpBtn"></button>`);
   let managing = false;
   const render = () => {
     $$('#typeSeg button', sheet.el).forEach((b) => b.classList.toggle('on', b.dataset.v === type));
@@ -384,7 +384,7 @@ function openNoBottle() {
     <div class="welcome-art">${bottleSVG('flask', null, 60)}${bottleSVG('sport', null, 60)}${bottleSVG('jug', null, 60)}</div>
     <h2 style="text-align:center">${t('noBottleTitle')}</h2>
     <p style="text-align:center">${t('noBottleText')}</p>
-    <button class="btn block" data-a="add">${ICON.plus}${t('addBottle')}</button>`);
+    <button class="btn primary block" data-a="add">${ICON.plus}${t('addBottle')}</button>`);
   m.el.addEventListener('click', (e) => {
     if (!e.target.closest('[data-a]')) return;
     m.close();
@@ -409,7 +409,7 @@ function openBottleEditor(bottle, after) {
         ${editing ? `<button class="btn ghost sm danger" data-a="del">${ICON.trash}${t('delete')}</button>` : ''}
         <span style="flex:1"></span>
         <button class="btn ghost sm" data-close>${t('cancel')}</button>
-        <button class="btn sm" data-a="save">${t('save')}</button>
+        <button class="btn primary sm" data-a="save">${t('save')}</button>
       </div>
     </div>`);
   const el = sheet.el;
@@ -559,7 +559,7 @@ function renderPlaceBar() {
   bar.innerHTML = `
     <div class="hint">${hint}</div>
     <button class="btn ghost round" data-p="cancel" aria-label="${t('cancel')}">${ICON.close}</button>
-    <button class="btn round" data-p="ok" aria-label="${t('place')}" ${placing.valid ? '' : 'disabled'}>${ICON.check}</button>`;
+    <button class="btn primary round" data-p="ok" aria-label="${t('place')}" ${placing.valid ? '' : 'disabled'}>${ICON.check}</button>`;
   if (bar.hidden) { bar.hidden = false; bar.classList.add('animate__animated', 'animate__fadeInUp', 'animate__faster'); }
 }
 
@@ -865,17 +865,16 @@ async function takePhoto() {
   const cv = document.createElement('canvas');
   cv.width = img.width + pad * 2; cv.height = img.height + pad + footer;
   const x = cv.getContext('2d');
-  x.fillStyle = '#ffffff'; x.fillRect(0, 0, cv.width, cv.height);
-  x.strokeStyle = '#111111'; x.lineWidth = Math.max(3, cv.width / 200); x.strokeRect(x.lineWidth / 2, x.lineWidth / 2, cv.width - x.lineWidth, cv.height - x.lineWidth);
+  x.fillStyle = '#e8e8e8'; x.fillRect(0, 0, cv.width, cv.height);
   x.drawImage(img, pad, pad);
   const s = cv.width / 400;
   const stats = G.cityStats(R());
   const dayN = G.dayDiff(state.startDay, today()) + 1;
-  x.fillStyle = '#111111';
+  x.fillStyle = '#090909';
   x.font = `800 ${Math.round(20 * s)}px Nunito, "PingFang TC", "Noto Sans TC", sans-serif`;
   x.fillText(realmId() === 'town' ? t('photoTitle') : `${t('appName')} · ${L(REALM_MAP[realmId()].name)}`, pad, img.height + pad + footer * 0.45);
   x.font = `600 ${Math.round(12 * s)}px Nunito, "PingFang TC", "Noto Sans TC", sans-serif`;
-  x.fillStyle = '#666666';
+  x.fillStyle = '#7a7a7a';
   const d = new Date(now());
   x.fillText(`${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()} ${fmtTime(d)}  ·  ${t('photoDay', { n: dayN, p: stats.plants })}`, pad, img.height + pad + footer * 0.74);
   const url = cv.toDataURL('image/jpeg', 0.92);
@@ -919,7 +918,7 @@ function showWelcome() {
       <div>${ICON.grid}<span>${t('welcome4')}</span></div>
     </div>
     <div class="seg" style="margin-bottom:12px"><button data-lang="zh" class="${getLang() === 'zh' ? 'on' : ''}">繁體中文</button><button data-lang="en" class="${getLang() === 'en' ? 'on' : ''}">English</button></div>
-    <button class="btn block" data-a="start">${t('start')}</button>`, { dismissable: false });
+    <button class="btn primary block" data-a="start">${t('start')}</button>`, { dismissable: false });
   m.el.addEventListener('click', (e) => {
     const lb = e.target.closest('[data-lang]');
     if (lb) { changeLang(lb.dataset.lang); m.close(); setTimeout(showWelcome, 230); return; }
