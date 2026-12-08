@@ -65,7 +65,7 @@ export async function startApp() {
   await preloadIcons();
 
   $('#app').hidden = false;
-  board = new Board($('#cityCanvas'), { onTap, insets: boardInsets });
+  board = new Board($('#cityCanvas'), { onTap, insets: boardInsets, onView: (zoomed) => { const b = $('#zoomFitBtn'); if (b && b.hidden === zoomed) b.hidden = !zoomed; } });
   renderStatic();
   bindStatic();
   renderAll();
@@ -114,6 +114,9 @@ function renderStatic() {
     if (dot) b.appendChild(dot);
   });
   $('#cameraBtn').innerHTML = ICON.camera; $('#cameraBtn').setAttribute('aria-label', t('camera'));
+  $('#zoomInBtn').innerHTML = ICON.plus; $('#zoomInBtn').setAttribute('aria-label', t('zoomIn'));
+  $('#zoomOutBtn').innerHTML = ICON.minus; $('#zoomOutBtn').setAttribute('aria-label', t('zoomOut'));
+  $('#zoomFitBtn').innerHTML = ICON.fit; $('#zoomFitBtn').setAttribute('aria-label', t('zoomFit'));
   $('#drinkBtn').innerHTML = `${ICON.dropLine}<span>${t('drink')}</span>`;
 }
 
@@ -123,6 +126,9 @@ function bindStatic() {
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#drinkBtn').addEventListener('click', () => { haptic(); openDrink(); });
   $('#cameraBtn').addEventListener('click', takePhoto);
+  $('#zoomInBtn').addEventListener('click', () => { haptic(6); board.zoomStep(1); });
+  $('#zoomOutBtn').addEventListener('click', () => { haptic(6); board.zoomStep(-1); });
+  $('#zoomFitBtn').addEventListener('click', () => { haptic(6); board.resetView(); });
   $('#drinkNudge').addEventListener('click', () => { haptic(); openDrink(); });
   $('#hudCard').addEventListener('click', (e) => { const b = e.target.closest('[data-realm]'); if (b) onRealmArrow(b.dataset.realm); });
   $('#view-diary').addEventListener('click', onDiaryClick);
