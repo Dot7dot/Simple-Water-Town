@@ -155,7 +155,7 @@ export function migrate(state) {
   return state;
 }
 
-function addPlant(state, speciesId, spot, today) {
+function addPlant(state, speciesId, spot, today, mound = false) {
   const p = {
     id: nid(state, 'p'), species: speciesId,
     x: spot.wall ? null : spot.x, z: spot.wall ? null : spot.z,
@@ -165,8 +165,10 @@ function addPlant(state, speciesId, spot, today) {
     wateredDays: 0, perfectDays: 0, leaves: 1,
     dead: false, diedOn: null,
   };
+  // a natural newcomer first shows up as a little mound; it is only discovered once it grows
+  if (mound) p.mound = true;
   state.plants.push(p);
-  if (!state.discovered.plants[speciesId]) state.discovered.plants[speciesId] = today;
+  if (!mound && !state.discovered.plants[speciesId]) state.discovered.plants[speciesId] = today;
   return p;
 }
 
@@ -459,6 +461,7 @@ export function hydrationTier(state, now) { return tierFromRatio(hydrationRatio(
 /* ----------------------------------------------------- plant status */
 export function plantStage(p) {
   if (p.dead) return 'dead';
+  if (p.mound) return 'mound';
   const sp = PLANT_MAP[p.species];
   if (sp.fruit && p.perfectDays >= (sp.bloom ? 4 : 3)) return 'fruit';
   if (sp.bloom && p.perfectDays >= 2) return 'bloom';
@@ -474,7 +477,7 @@ export function plantGrowthScale(p) {
 
 export function maxLeaves(p) {
   const s = plantStage(p);
-  return { sprout: 3, young: 6, mature: 10, bloom: 12, fruit: 12, dead: 0 }[s];
+  return { mound: 0, sprout: 3, young: 6, mature: 10, bloom: 12, fruit: 12, dead: 0 }[s];
 }
 
 export function plantStatus(state, p, now) {
@@ -549,7 +552,7 @@ export function spawnNatural(state, now, rnd = Math.random) {
       return w;
     }, rnd);
     const spot = pick.spots[Math.floor(rnd() * pick.spots.length)];
-    const p = addPlant(state, pick.sp.id, spot.wall ? { wall: spot.wall } : { x: spot.x, z: spot.z }, dayKey(now));
+    const p = addPlant(state, pick.sp.id, spot.wall ? { wall: spot.wall } : { x: spot.x, z: spot.z }, dayKey(now), true);
     return p;
   }
   return null;
@@ -625,8 +628,9 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   }
   const newRealms = updateRealms(state, now);
   const after = before + eff;
+  const newSpecies = Object.values(realms).flatMap((r) => r.newSpecies);
   return {
-    log, coins, bonus, ...realms.town, realms, newRealms, watered,
+    log, coins, bonus, ...realms.town, realms, newRealms, watered, newSpecies,
     reachedGoal: before < state.goal && after >= state.goal,
     tier: hydrationTier(state, now),
   };
@@ -635,6 +639,16 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
 // irrigation, leaves, land expansion and new sprouts for one realm
 function growRealm(state, eff, today, now, rnd) {
   const land = updateLand(state);
+
+  // 0) mounds from an earlier drink are watered now and grow into their plant
+  const revealed = [];
+  const newSpecies = [];
+  for (const p of state.plants) {
+    if (!p.mound || p.dead) continue;
+    p.mound = false;
+    revealed.push(p);
+    if (!state.discovered.plants[p.species]) { state.discovered.plants[p.species] = today; newSpecies.push(p.species); }
+  }
 
   // 1) irrigation: every drink waters every living plant
   const alive = state.plants.filter((p) => !p.dead);
@@ -665,7 +679,7 @@ function growRealm(state, eff, today, now, rnd) {
     sprouts.push(p);
   }
   if (!full) state.sproutProgress = Math.min(state.sproutProgress, SPROUT_EVERY_ML * 2);
-  return { sprouts, grown: [...grown], full, land, watered: alive.length };
+  return { sprouts, revealed, newSpecies, grown: [...grown], full, land, watered: alive.length };
 }
 
 /* ------------------------------------------------- "too long without water" */

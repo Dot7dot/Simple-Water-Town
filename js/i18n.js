@@ -1,7 +1,7 @@
 // Traditional Chinese / English strings.
 const STR = {
   zh: {
-    witheredN: '{n} 株枯萎', noIconYet: '這種植物還沒有圖示，暫時用 X 表示。', growth: '成長', inCityLabel: '目前', dateLabel: '日期',
+    witheredN: '{n} 株枯萎', moundName: '小突起', moundSub: '土裡有東西在長大，再喝一次水就會長出植物', stage_mound: '小突起', newMounds: '土地冒出了 {n} 個小突起', moundGrew: '小突起長成了 {name}！', removeMoundQ: '要移除這個小突起嗎？它會長成的植物也會一起消失。', otherGrew: '長出 {n} 株植物', otherMounds: '冒出 {n} 個小突起', unlockTitle: '解鎖新植物！', unlockSub: '已經收進圖鑑', newPlant: '新植物', tapToFlip: '點一下翻面', tapToFlipBack: '點一下翻回正面', nextCard: '下一張（還有 {n} 張）', noIconShort: '還沒有圖示', lockedCardDesc: '還沒有在你的城市裡長出來過。下面是它喜歡的環境和喝水量，試試看吧！', noIconYet: '這種植物還沒有圖示，暫時用 X 表示。', growth: '成長', inCityLabel: '目前', dateLabel: '日期',
     appName: '簡單喝水小鎮',
     tagline: '喝一口水，就多長一片葉子',
     loading: '正在灌溉…',
@@ -170,7 +170,7 @@ const STR = {
     tierHint_lush: '水分豐沛，水生植物要出現了！',
   },
   en: {
-    witheredN: '{n} withered', noIconYet: 'This plant has no icon yet, so it is shown as an X for now.', growth: 'Growth', inCityLabel: 'Now', dateLabel: 'Date',
+    witheredN: '{n} withered', moundName: 'Little mound', moundSub: 'Something is growing underneath — drink once more and it will sprout', stage_mound: 'Mound', newMounds: '{n} little mounds appeared', moundGrew: 'The mound grew into {name}!', removeMoundQ: 'Remove this mound? The plant inside will be gone too.', otherGrew: '{n} plants grew', otherMounds: '{n} new mounds', unlockTitle: 'New plant unlocked!', unlockSub: 'Added to your collection', newPlant: 'NEW PLANT', tapToFlip: 'Tap to flip', tapToFlipBack: 'Tap to flip back', nextCard: 'Next ({n} more)', noIconShort: 'no icon yet', lockedCardDesc: 'It has not grown in your town yet. Here is where it likes to live and how much water it needs — give it a try!', noIconYet: 'This plant has no icon yet, so it is shown as an X for now.', growth: 'Growth', inCityLabel: 'Now', dateLabel: 'Date',
     appName: 'Simple Water Town',
     tagline: 'Every sip grows one more leaf',
     loading: 'Watering…',

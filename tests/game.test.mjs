@@ -109,6 +109,34 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   assert.equal(G.canPlacePlant(S, 'seagrass', { x: 3, z: 0 }), false, 'seagrass not on rock');
 }
 
+/* ---------------------------------------------------- little mounds before new plants */
+{
+  const s = G.createInitialState(now);
+  assert.ok(s.plants.every((p) => !p.mound), 'starter plants are already grown');
+  const w = G.addBottle(s, { name: 'Big', capacity: 1000, icon: 'jug' });
+  const r1 = G.drink(s, w.id, 'water', now, () => 0.3);
+  assert.equal(r1.sprouts.length, 2);
+  for (const p of r1.sprouts) {
+    assert.equal(p.mound, true, 'a newcomer starts as a mound');
+    assert.equal(G.plantStage(p), 'mound');
+    assert.equal(s.discovered.plants[p.species], undefined, 'not discovered while it is a mound');
+  }
+  assert.deepEqual(r1.revealed, [], 'nothing grows from a mound in the same drink');
+  const r2 = G.drink(s, w.id, 'water', now + H, () => 0.9);
+  assert.deepEqual(r2.revealed.map((p) => p.id).sort(), r1.sprouts.map((p) => p.id).sort(), 'the next drink grows them');
+  for (const p of r1.sprouts) {
+    assert.ok(!p.mound);
+    assert.ok(['sprout', 'young'].includes(G.plantStage(p)), 'grew into a plant');
+    assert.ok(s.discovered.plants[p.species], 'discovered when it grows');
+  }
+  assert.ok(r2.newSpecies.length >= 1 && r2.newSpecies.length <= 2, 'new species are reported for the unlock card');
+  assert.ok(r2.newSpecies.every((id) => r1.sprouts.some((p) => p.species === id)));
+  for (const p of r2.sprouts) assert.equal(p.mound, true, 'this drink makes new mounds again');
+  // an already known species does not unlock again
+  const r3 = G.drink(s, w.id, 'water', now + 2 * H);
+  for (const id of r3.newSpecies) assert.ok(!r2.newSpecies.includes(id));
+}
+
 /* ---------------------------------------------------- save / load / reminder */
 {
   const s = G.createInitialState(now);

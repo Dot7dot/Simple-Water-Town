@@ -328,6 +328,39 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 30px; }
 .welcome-list svg { width: 22px; height: 22px; margin-top: 1px; color: var(--accent); }
 .welcome-list div:first-child svg { color: var(--blue); }
 
+/* ------------------------------------------------------------ plant flip card
+   after uiverse.io Praashoo7/black-lizard-62: a dark card that turns over in 3D */
+.card-modal { padding: 22px 18px 20px; }
+.unlock { display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center; }
+.unlock h2 { margin: 0; }
+.unlock .note { margin: -8px 0 0; }
+.card-stage { padding: 6px 0 4px; }
+.flip-card { display: block; width: 250px; height: 340px; perspective: 1000px; background: transparent; color: #fff; text-align: left; padding: 0; }
+.flip-card-inner { position: relative; display: block; width: 100%; height: 100%; transition: transform .8s; transform-style: preserve-3d; }
+.flip-card.flipped .flip-card-inner { transform: rotateY(180deg); }
+.flip-card-front, .flip-card-back {
+  position: absolute; inset: 0; display: flex; flex-direction: column; padding: 20px 20px 16px; border-radius: 1rem;
+  background: #171717; -webkit-backface-visibility: hidden; backface-visibility: hidden;
+  box-shadow: rgba(0, 0, 0, .4) 0 2px 2px, rgba(0, 0, 0, .3) 0 7px 13px -3px, rgba(0, 0, 0, .2) 0 -1px 0 inset;
+}
+.flip-card-back { transform: rotateY(180deg); }
+.fc-kicker { font-size: 11px; letter-spacing: .2em; text-transform: uppercase; color: #9a9a9a; font-weight: 800; }
+.fc-pic { flex: 1; display: grid; place-items: center; }
+.fc-pic .pi { width: 120px; height: 120px; opacity: 1; filter: invert(1); }
+.fc-pic .pi.px { filter: none; color: #6f6f6f; }
+.fc-pic .pi.px svg { width: 70px; height: 70px; }
+.flip-card.locked .fc-pic .pi { opacity: .18; }
+.fc-name { font-size: 22px; font-weight: 800; letter-spacing: .02em; }
+.fc-realm { font-size: 12px; color: #9a9a9a; margin-top: 2px; }
+.fc-hint { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; font-size: 11px; color: #8a8a8a; }
+.fc-hint svg { width: 13px; height: 13px; }
+.fc-desc { margin-top: 12px; font-size: 13px; line-height: 1.6; color: #e6e6e6; font-weight: 600; }
+.fc-rows { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+.fc-rows span { display: flex; gap: 10px; font-size: 12px; line-height: 1.45; padding-top: 6px; border-top: 1px solid #2c2c2c; }
+.fc-rows b { flex: none; width: 64px; color: #8a8a8a; font-weight: 700; }
+.fc-rows i { font-style: normal; color: #f0f0f0; }
+@media (prefers-reduced-motion: reduce) { .flip-card-inner { transition: none; } }
+
 @media (min-width: 720px) {
   .info-card, .place-bar { left: 50%; right: auto; width: 420px; transform: translateX(-50%); }
   .hud { left: 50%; right: auto; width: 460px; transform: translateX(-50%); }
