@@ -1,11 +1,12 @@
 // Simple Water Town — app controller: game rules + 2D board + UI.
 import {
-  GRID, TIERS, PLANTS, PLANT_MAP, PLANT_ICONS, BOTTLE_PRESETS, BOTTLE_ICONS,
+  GRID, TIERS, PLANTS, PLANT_MAP, SHINY_CHANCE, BOTTLE_PRESETS, BOTTLE_ICONS,
   habitatText, REALMS, REALM_MAP, REALM_ORDER, REALM_TIPS, SPROUT_EVERY_ML, PERFECT_MIN, PERFECT_MAX,
 } from './data.js';
 import * as G from './game.js';
 import { t, L, setLang, getLang, fmtTime, fmtDay } from './i18n.js';
 import { Board, preloadIcons, iconURL } from './board.js';
+import { PLANT_ART } from './plantArt.js';
 import { bottleSVG, ICON } from './icons.js';
 import { $, $$, esc, openSheet, openModal, closeAll, confirmBox, toast, confetti, haptic } from './ui.js';
 import { showLoader, hideLoader } from './loader.js';
@@ -41,6 +42,7 @@ let selected = null;
 let lastType = 'water';
 let diaryPane = 'diary';
 let dexRealm = null;
+let dexShiny = false;
 let calMonth = null;
 
 const today = () => G.dayKey(now());
@@ -48,8 +50,16 @@ const realmId = () => (state.activeRealm && G.unlockedRealms(state).includes(sta
 const R = () => G.realmView(state, realmId());
 const habText = (h, realm = realmId()) => L(habitatText(h, realm));
 const plantName = (id) => L(PLANT_MAP[id].name);
-// line-art picture of a plant (or an X when there is no icon yet)
-const plantImg = (id, cls = '') => (iconURL(id) ? `<img class="pi ${cls}" src="${iconURL(id)}" alt="" />` : `<span class="pi px ${cls}" aria-hidden="true">${ICON.x}</span>`);
+function plantImg(id, cls = '', shiny = false) {
+  if (!shiny) return `<img class="pi ${cls}" src="${iconURL(id)}" alt="" />`;
+  const { light, dark } = PLANT_ART[id];
+  // Relative CSS mask URLs would otherwise resolve from the stylesheet's directory.
+  const mask = new URL(iconURL(id), document.baseURI).href;
+  return `<span class="pi pi-shiny ${cls}" aria-hidden="true"
+    style="--mask:url('${esc(mask)}');background:linear-gradient(${light},${dark})"></span>`;
+}
+const shinyHint = () => t('shinyHint', { pct: SHINY_CHANCE * 100 });
+const shinyBadge = () => `<span class="shiny-badge">${ICON.shine}${t('shiny')}</span>`;
 const REALM_ICON = { town: 'clover', forest: 'monstera', sea: 'kelp' };
 const realmImg = (id) => `<img class="ri" src="assets/plants/${REALM_ICON[id]}.png" alt="" />`;
 const TIER_ICON = { dry: 'cactus', low: '_sprout', good: 'clover', lush: 'waterlily' };
@@ -91,7 +101,7 @@ function boardInsets() {
 
 function checkDay() {
   renderThirstIcon();
-  if (today() === state.lastProcessed) { board.sync(R(), now()); renderThirst(); return; }
+  if (today() === state.lastProcessed) { board.sync(R(), now()); renderHUD(); renderThirst(); return; }
   const r = G.processDays(state, now());
   save();
   renderAll();
@@ -141,7 +151,7 @@ function switchTab(tab) {
   activeTab = tab;
   $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
-  if (tab === 'diary') { renderDiary(); markReviewSeen(); }
+  if (tab === 'diary') { dexRealm = realmId(); renderDiary(); markReviewSeen(); }
   if (tab === 'city') board.resize();
   else deselect();
 }
@@ -152,11 +162,12 @@ function changeLang(lang) {
   save();
   renderStatic();
   renderAll();
-  if (selected) renderInfo();
   if (placing) renderPlaceBar();
 }
 
 function renderAll() {
+  if (placing && !R().plants.some((p) => p.id === placing.id && !p.dead)) exitPlace();
+  if (selected) renderInfo();
   renderHUD();
   renderThirst();
   renderThirstIcon();
@@ -178,7 +189,7 @@ function renderHUD() {
   $('#hudCard').innerHTML = `
     ${realmArrowsHTML()}
     <div>
-      <div class="hud-today">${t('today')} · ${t('goal')} ${state.goal} ml</div>
+      <div class="hud-today">${t('todayProgress')}</div>
       <div class="hud-amount">${Math.round(st.eff)} <small>/ ${state.goal} ml</small></div>
     </div>
     <div class="tier-chip" title="${esc(t('hydration'))}">${tierImg(tier)} ${esc(L(TIERS[tier].name))}</div>
@@ -188,7 +199,7 @@ function renderHUD() {
       <div class="liquid-label">${Math.round(ratio * 100)}%</div>
     </div>
     <div class="hud-sub"><span>${esc(hint)}</span>
-      <span class="hud-sprout"><img class="ri" src="assets/plants/_sprout.png" alt="" /><span class="mini-bar"><i style="width:${sprout}%"></i></span></span></div>
+      <span class="hud-sprout" role="img" aria-label="${t('nextSprout')} ${Math.round(sprout)}%"><img class="ri" src="assets/plants/_sprout.png" alt="" /><span class="mini-bar"><i style="width:${sprout}%"></i></span></span></div>
     ${landHUD()}`;
   requestAnimationFrame(() => board.layout());
 }
@@ -404,11 +415,11 @@ function doDrink(bid, type) {
   if (res.limit.fast) setTimeout(() => toast(t('fastWarn', { hour: res.limit.hour }), { icon: ICON.warnSmall, warn: true, ms: 4500 }), 1100);
   setTimeout(() => {
     board.sync(R(), now());
-    const cur = res.realms[realmId()] || res;
+    const cur = res.realms[realmId()] || { revealed: [], sprouts: [] };
     // mounds watered by this drink grow into their plant
     cur.revealed.forEach((p, i) => setTimeout(() => {
       board.sparkle(p.id);
-      toast(t('moundGrew', { name: plantName(p.species) }), { icon: plantImg(p.species, 'ti-img') });
+      toast(t(p.shiny ? 'shinyGrew' : 'moundGrew', { name: plantName(p.species) }), { icon: plantImg(p.species, 'ti-img', p.shiny) });
     }, i * 450));
     // and new little mounds appear in the soil
     if (cur.sprouts.length) {
@@ -432,9 +443,10 @@ function doDrink(bid, type) {
       return bits.length ? `${L(REALM_MAP[id].short)} ${bits.join('、')}` : '';
     }).filter(Boolean);
     if (parts.length) setTimeout(() => toast(parts.join(' · '), { icon: ICON.grid, ms: 3200 }), (cur.revealed.length + 1) * 450 + 300);
-    if (res.newSpecies.length) setTimeout(() => showUnlockCards(res.newSpecies), (cur.revealed.length + 1) * 450 + 2200);
+    if (res.newSpecies.length || res.newShinies.length) {
+      setTimeout(() => showUnlockCards(res.newSpecies, res.newShinies), (cur.revealed.length + 1) * 450 + 2200);
+    } else if (res.newRealms.length) setTimeout(maybeRealmIntro, 1600);
     if (res.reachedGoal) { confetti(); toast(t('goalReached'), { icon: ICON.star, ms: 3500 }); }
-    if (res.newRealms.length) setTimeout(() => { renderHUD(); maybeRealmIntro(); }, 1600);
   }, 900);
 }
 
@@ -510,11 +522,33 @@ function onTap(pick) {
     if (hum) { clearHumus(hum); return; }
     haptic(8); selectPlant(pick.id); return;
   }
+  const hadSelection = !!selected;
   deselect();
   if (pick.locked) {
     const lp = G.landProgress(R());
     if (!lp.done) toast(t('landLocked', { n: Math.ceil(lp.remaining) }), { icon: ICON.lock });
+  } else if (pick.cell && !hadSelection) {
+    inspectTile(pick.cell);
   }
+}
+
+function inspectTile({ x, z }) {
+  const r = R();
+  const ts = now();
+  const info = G.cellInfo(r, x, z);
+  const habitat = info.terrain === 'W' ? 'water' : info.terrain === 'S'
+    ? (info.moist ? 'oasis' : 'sand') : (info.moist ? 'shore' : 'grass');
+  const tier = G.hydrationTier(r, ts);
+  const list = G.plantsAtTile(r, x, z, ts);
+  const sheet = openSheet(`
+    <div class="sheet-head"><h2>${esc(habText(habitat))}</h2><button class="icon-btn" data-close aria-label="${t('close')}">${ICON.close}</button></div>
+    <p>${tierImg(tier)} ${esc(L(TIERS[tier].name))} · ${t(list.length ? 'tilePossible' : 'tileNone')}</p>
+    <div class="dex-grid">${list.map((sp) => dexItem(sp, false)).join('')}</div>
+    <p class="tile-tip">${esc(t('tileHint'))}</p>`);
+  sheet.el.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-dexid]');
+    if (btn) openDexDetail(btn.dataset.dexid, false);
+  });
 }
 
 // humus is cleared with one tap
@@ -543,7 +577,7 @@ function deselect() {
 function renderInfo() {
   const card = $('#infoCard');
   const p = selected && R().plants.find((x) => x.id === selected);
-  if (!p) { deselect(); return; }
+  if (!p || p.rotten) { deselect(); return; }
   if (p.mound) { renderMoundInfo(card, p); return; }
   const sp = PLANT_MAP[p.species];
   const st = G.plantStatus(R(), p, now());
@@ -559,12 +593,13 @@ function renderInfo() {
   }
   lines.push(`<span class="pill">${sp.size}×${sp.size}</span>`);
   card.innerHTML = `
-    <div class="info-head"><div class="info-pic">${plantImg(p.species)}</div>
-      <div><div class="info-title">${esc(plantName(p.species))}</div>
+    <div class="info-head"><div class="info-pic">${plantImg(p.species, '', p.shiny)}</div>
+      <div><div class="info-title">${esc(plantName(p.species))} ${p.shiny ? shinyBadge() : ''}</div>
       <div class="info-sub">${t('stage_' + st.stage)} · ${esc(sp.habitat.map((h) => habText(h)).join(' / '))}</div></div>
       <button class="icon-btn info-close" data-i="close" aria-label="${t('close')}">${ICON.close}</button></div>
     <div class="info-lines">${lines.join('')}</div>
     <div class="info-actions">
+      <button class="btn sm" data-i="card">${ICON.book}${t('dexTab')}</button>
       ${p.dead ? `<button class="btn sm danger" data-i="remove">${ICON.trash}${t('remove')}</button>` : `
         <button class="btn sm" data-i="move">${ICON.move}${t('move')}</button>
         <button class="btn ghost sm" data-i="remove">${ICON.trash}${t('remove')}</button>`}
@@ -579,7 +614,7 @@ function renderMoundInfo(card, p) {
   card.innerHTML = `
     <div class="info-head"><div class="info-pic">${ICON.mound}</div>
       <div><div class="info-title">${t('moundName')}</div>
-      <div class="info-sub">${p.dead ? t('deadInfo') : t('moundSub')}</div></div>
+      <div class="info-sub">${p.dead ? t('witheredInfo') : t('moundSub')}</div></div>
       <button class="icon-btn info-close" data-i="close" aria-label="${t('close')}">${ICON.close}</button></div>
     <div class="info-lines">${p.dead ? '' : st.warn ? `<span class="pill red">${t('daysDry', { n: st.daysDry })}</span>` : `<span class="pill">${t('stage_mound')}</span>`}</div>
     <div class="info-actions">
@@ -596,9 +631,12 @@ async function onInfoClick(e) {
   const id = selected;
   if (a === 'close') { deselect(); return; }
   const p = R().plants.find((x) => x.id === id);
+  if (!p) { deselect(); return; }
+  if (a === 'card') openDexDetail(p.species, p.shiny);
   if (a === 'move') startPlacing(id);
   if (a === 'remove') {
-    if (await confirmBox(p.dead ? t('removeDeadQ') : p.mound ? t('removeMoundQ') : t('removePlantQ'), { danger: true, okText: t('remove') })) {
+    const message = p.mound ? t('removeMoundQ') : p.shiny ? t('removeShinyQ', { name: plantName(p.species) }) : p.dead ? t('removeDeadQ') : t('removePlantQ');
+    if (await confirmBox(message, { danger: true, okText: t('remove') })) {
       G.removePlant(R(), id); save(); deselect(); renderAll();
     }
   }
@@ -759,25 +797,36 @@ function calendarHTML() {
   </div>`;
 }
 
+function dexItem(sp, shiny) {
+  const known = !!state.discovered.plants[sp.id];
+  const rare = !!state.discovered.shiny[sp.id];
+  const unlocked = shiny ? rare : known;
+  const label = known ? L(sp.name) : t('unknown');
+  return `<button class="dex-item${unlocked ? '' : ' locked'}" data-dexid="${sp.id}"
+      aria-label="${esc(label)}${rare ? ' · ' + t('shiny') : !unlocked ? ' · ' + t('notDiscovered') : ''}">
+      ${rare ? `<span class="dex-star">${ICON.shine}</span>` : ''}
+      ${plantImg(sp.id, '', shiny && rare)}<span class="dn">${esc(label)}</span>
+    </button>`;
+}
+
 function dexHTML() {
   dexRealm ||= realmId();
   const open = G.unlockedRealms(state);
   const list = PLANTS.filter((x) => (x.realm || 'town') === dexRealm);
-  const disc = state.discovered.plants;
-  const got = list.filter((x) => disc[x.id]).length;
+  const got = list.filter((x) => state.discovered.plants[x.id]).length;
+  const shinyCount = list.filter((x) => state.discovered.shiny[x.id]).length;
   return `
     <div class="seg realm-seg">
       ${REALMS.map((r) => `<button data-dexrealm="${r.id}" class="${dexRealm === r.id ? 'on' : ''}">${open.includes(r.id) ? realmImg(r.id) : ICON.lock}${esc(L(r.short))}</button>`).join('')}
     </div>
-    <div class="card">
-      <h3>${t('plantDex')} · ${t('collected', { a: got, b: list.length })}</h3>
-      <div class="dex-progress"><i style="width:${(got / list.length) * 100}%"></i></div>
-      <div class="dex-grid">
-        ${list.map((x) => {
-          const known = !!disc[x.id];
-          return `<button class="dex-item ${known ? '' : 'locked'}" data-dexid="${x.id}">${plantImg(x.id)}<span class="dn">${esc(known ? L(x.name) : t('unknown'))}</span></button>`;
-        }).join('')}
+    <div class="card dex-card">
+      <div class="dex-tabs">
+        <button data-book="all" aria-pressed="${!dexShiny}">${t('allSpecies')} <b>${got}/${list.length}</b></button>
+        <button data-book="shiny" aria-pressed="${dexShiny}">${ICON.shine}${t('shiny')} <b>${shinyCount}/${list.length}</b></button>
       </div>
+      <div class="dex-progress${dexShiny ? ' shiny' : ''}"><i style="width:${((dexShiny ? shinyCount : got) / list.length) * 100}%"></i></div>
+      <p class="dex-note">${esc(dexShiny ? shinyHint() : t('dexHint'))}</p>
+      <div class="dex-grid">${list.map((sp) => dexItem(sp, dexShiny)).join('')}</div>
     </div>`;
 }
 
@@ -810,6 +859,8 @@ async function onDiaryClick(e) {
   if (pane) { diaryPane = pane.dataset.pane; renderDiary(); return; }
   const dr = e.target.closest('[data-dexrealm]');
   if (dr) { dexRealm = dr.dataset.dexrealm; renderDiary(); return; }
+  const book = e.target.closest('[data-book]');
+  if (book) { dexShiny = book.dataset.book === 'shiny'; renderDiary(); return; }
   const cal = e.target.closest('[data-cal]');
   if (cal) {
     let { y, m } = calMonth; m += Number(cal.dataset.cal);
@@ -826,7 +877,7 @@ async function onDiaryClick(e) {
   const day = e.target.closest('[data-day]');
   if (day) { openDayDetail(day.dataset.day); return; }
   const di = e.target.closest('[data-dexid]');
-  if (di) openDexDetail(di.dataset.dexid);
+  if (di) openDexDetail(di.dataset.dexid, dexShiny);
 }
 
 function openDayDetail(day) {
@@ -838,16 +889,16 @@ function openDayDetail(day) {
     ${e ? `<div class="row" style="margin-bottom:10px"><div class="score-ring small" style="--p:${e.score}"><div><b>${e.score}</b><small>${t('scoreLabel')}</small></div></div>
       <div><div>${starsHTML(e.stars)}</div><div class="cover-msg">${esc(tx.msgs.join(' '))}</div></div></div>
       ${tx.tips.map((s) => `<p class="tip-line">${esc(s)}</p>`).join('')}` : ''}
-    <div class="row wrap"><span class="pill">${Math.round(st.eff)} / ${state.goal} ml</span><span class="pill">${t('times', { n: st.count })}</span></div>
+    <div class="row wrap"><span class="pill">${Math.round(st.eff)} / ${e?.goal ?? state.goal} ml</span><span class="pill">${t('times', { n: st.count })}</span></div>
     <div class="log-list">${st.logs.length ? st.logs.map((l) => logItemHTML(l, false)).join('') : `<div class="empty">${t('noRecordToday')}</div>`}</div>
     <div class="row end" style="margin-top:14px"><button class="btn sm" data-close>${t('close')}</button></div>`);
 }
 
 /* ---------------------------------------------------------------- plant cards (flip to read) */
 // Front: the plant. Back: its introduction. Tap to turn over (after uiverse.io Praashoo7/black-lizard-62).
-function plantCardHTML(id, kicker) {
+function plantCardHTML(id, kicker, shiny) {
   const x = PLANT_MAP[id];
-  const disc = state.discovered.plants[id];
+  const disc = (shiny ? state.discovered.shiny : state.discovered.plants)[id];
   const realm = x.realm || 'town';
   const rows = [
     [t('habitat'), x.habitat.map((h) => habText(h, realm)).join('、')],
@@ -857,23 +908,25 @@ function plantCardHTML(id, kicker) {
   const feats = [x.bloom ? t('canBloom') : '', x.fruit ? t('canFruit') : ''].filter(Boolean).join(' / ');
   if (feats) rows.push([t('growth'), feats]);
   if (disc) {
-    rows.push([t('inCityLabel'), t('inCity', { n: G.allPlants(state).filter((p) => p.species === id && !p.dead && !p.mound).length })]);
+    const live = G.allPlants(state).filter((p) => p.species === id && !p.dead && !p.mound && !p.stored && (!shiny || p.shiny));
+    rows.push([t('inCityLabel'), t(shiny ? 'shinyInCity' : 'inCity', { n: live.length })]);
     rows.push([t('dateLabel'), fmtDay(disc)]);
   }
-  const name = disc ? L(x.name) : t('unknown');
+  const name = state.discovered.plants[id] ? L(x.name) : t('unknown');
+  const rare = shiny && !!disc;
   return `
-    <button class="flip-card${disc ? '' : ' locked'}" type="button" aria-label="${esc(t('tapToFlip'))}">
+    <button class="flip-card${disc ? '' : ' locked'}${rare ? ' shiny' : ''}" type="button" aria-label="${esc(name)} · ${esc(kicker)} · ${esc(t('tapToFlip'))}">
       <span class="flip-card-inner">
         <span class="flip-card-front">
-          <span class="fc-kicker">${esc(kicker)}</span>
-          <span class="fc-pic">${plantImg(id)}</span>
+          <span class="fc-kicker">${rare ? ICON.shine : ''}${esc(kicker)}</span>
+          <span class="fc-pic">${plantImg(id, '', rare)}</span>
           <span class="fc-name">${esc(name)}</span>
-          <span class="fc-realm">${esc(L(REALM_MAP[realm].name))}${PLANT_ICONS.has(id) ? '' : ` · ${esc(t('noIconShort'))}`}</span>
+          <span class="fc-realm">${esc(L(REALM_MAP[realm].name))}${!disc ? ' · ' + t('notDiscovered') : ''}</span>
           <span class="fc-hint">${ICON.flip}${esc(t('tapToFlip'))}</span>
         </span>
         <span class="flip-card-back">
           <span class="fc-kicker">${esc(name)}</span>
-          <span class="fc-desc">${esc(disc ? L(x.desc) : t('lockedCardDesc'))}</span>
+          <span class="fc-desc">${esc(disc ? L(x.desc) : shiny ? shinyHint() : t('lockedCardDesc'))}</span>
           <span class="fc-rows">${rows.map(([k, v]) => `<span><b>${esc(k)}</b><i>${esc(v)}</i></span>`).join('')}</span>
           <span class="fc-hint">${ICON.flip}${esc(t('tapToFlipBack'))}</span>
         </span>
@@ -888,16 +941,19 @@ function bindFlip(root) {
 }
 
 // "You unlocked a new plant!" — one card at a time
-function showUnlockCards(ids) {
-  const queue = [...new Set(ids)];
+function showUnlockCards(ids, shinies) {
+  // A first sighting that is also shiny gets a single special card.
+  const queue = [...new Set([...shinies, ...ids])];
   const next = () => {
     const id = queue.shift();
-    if (!id) return;
+    if (!id) { maybeRealmIntro(); return; }
+    const shiny = shinies.includes(id);
+    if (shiny) haptic(40);
     const m = openModal(`
       <div class="unlock">
-        <h2>${t('unlockTitle')}</h2>
-        <p class="note">${t('unlockSub')}</p>
-        <div class="card-stage animate__animated animate__zoomIn">${plantCardHTML(id, t('newPlant'))}</div>
+        <h2>${t(shiny ? 'shinyTitle' : 'unlockTitle')}</h2>
+        <p class="note">${t(shiny ? 'shinyUnlock' : 'unlockSub')}</p>
+        <div class="card-stage animate__animated animate__zoomIn">${plantCardHTML(id, t(shiny ? 'shiny' : 'newPlant'), shiny)}</div>
         <button class="btn primary block" data-close>${queue.length ? t('nextCard', { n: queue.length }) : t('ok')}</button>
       </div>`, { onClose: () => setTimeout(next, 250) });
     m.el.classList.add('card-modal');
@@ -906,14 +962,26 @@ function showUnlockCards(ids) {
   next();
 }
 
-function openDexDetail(id) {
+function openDexDetail(id, shiny = false) {
+  const card = () => plantCardHTML(id, t(shiny ? 'shinyDex' : 'plantDex'), shiny);
   const m = openModal(`
     <div class="unlock">
-      <div class="card-stage">${plantCardHTML(id, t('plantDex'))}</div>
+      ${state.discovered.shiny[id] ? `<div class="seg card-variants">
+        <button data-variant="base" aria-pressed="${!shiny}">${t('baseColor')}</button>
+        <button data-variant="shiny" aria-pressed="${shiny}">${ICON.shine}${t('shiny')}</button>
+      </div>` : ''}
+      <div class="card-stage">${card()}</div>
       <button class="btn block" data-close>${t('close')}</button>
     </div>`);
   m.el.classList.add('card-modal');
   bindFlip(m.el);
+  m.el.addEventListener('click', (e) => {
+    const variant = e.target.closest('[data-variant]');
+    if (!variant) return;
+    shiny = variant.dataset.variant === 'shiny';
+    $$('[data-variant]', m.el).forEach((b) => b.setAttribute('aria-pressed', String(b === variant)));
+    $('.card-stage', m.el).innerHTML = card();
+  });
 }
 
 function maybeMorningReview() {
@@ -935,6 +1003,7 @@ function openSettings() {
     <div class="stack">
       <div class="field"><label>${t('language')}</label>
         <div class="seg"><button data-lang="zh" class="${getLang() === 'zh' ? 'on' : ''}">繁體中文</button><button data-lang="en" class="${getLang() === 'en' ? 'on' : ''}">English</button></div></div>
+      <label class="motion-setting">${t('plantMotion')}<input type="checkbox" id="plantMotion" ${state.plantMotion === false ? '' : 'checked'} /></label>
       <div class="field"><label>${t('dailyGoal')}：<b id="goalVal">${state.goal}</b> ml</label>
         <input type="range" id="goalRange" min="1000" max="4000" step="100" value="${state.goal}" /></div>
       <div class="field"><label>${t('remindLabel')}</label>
@@ -943,12 +1012,15 @@ function openSettings() {
       <div class="field"><label>${t('weightCalc')}</label>
         <div class="row"><input class="input" id="weightIn" type="number" inputmode="decimal" placeholder="${t('weight')}" style="flex:1" />
         <button class="btn sm" data-a="weight">${t('apply')}</button></div></div>
-      <div class="card flat"><h3>${t('rules')}</h3><p style="margin:0;font-size:14px">${t('about')}</p></div>
+      <div class="card flat"><h3>${t('rules')}</h3><p>${esc(shinyHint())}</p><p style="margin:0;font-size:14px">${t('about')}</p></div>
       <button class="btn ghost" data-a="bottles">${ICON.edit}${t('manageBottles')}</button>
       ${DEBUG ? `<button class="btn ghost" data-a="skip">${t('debugSkip')}</button>` : ''}
       <button class="btn ghost danger" data-a="reset">${ICON.trash}${t('resetData')}</button>
     </div>`);
   const el = m.el;
+  $('#plantMotion', el).addEventListener('change', (e) => {
+    state.plantMotion = e.target.checked; save();
+  });
   $('#goalRange', el).addEventListener('input', (e) => { $('#goalVal', el).textContent = e.target.value; });
   $('#goalRange', el).addEventListener('change', (e) => { state.goal = Number(e.target.value); save(); renderAll(); });
   el.addEventListener('click', async (e) => {
@@ -982,7 +1054,11 @@ function openSettings() {
         showLoader('loading');
         try { localStorage.removeItem(KEY); localStorage.removeItem(OFFSET_KEY); } catch { /* ignore */ }
         offset = 0;
+        if (mode === 'place') exitPlace();
+        deselect();
+        dexRealm = null; dexShiny = false; diaryPane = 'diary'; calMonth = null;
         state = G.createInitialState(now(), getLang());
+        switchTab('city');
         save();
         renderAll();
         setTimeout(() => { hideLoader(); showWelcome(); }, 1800);

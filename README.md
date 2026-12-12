@@ -1,11 +1,11 @@
 # 簡單喝水小鎮 Simple Water Town
 
 [喝水小鎮 Water Town](https://github.com/Dot7dot/Water-Town) 的極簡版：柔和的灰色立體風格（參考 [uiverse.io · shah1345/spicy-liger-32](https://uiverse.io/shah1345/spicy-liger-32)）、從上往下俯瞰的 2D 格子地、線條植物圖示。每喝一次水，就會下起藍色的線條雨灌溉植物。
-A minimal, soft-grey take on Water Town: a top-down 2D grid of line-art plants where every drink brings a little blue rain.
+A top-down garden with 44 dancing plants. Every drink brings a little blue rain, and each new wild plant has a 10% chance of being shiny.
 
 可以直接用手機瀏覽器打開，也能「加入主畫面」當作 App 使用（PWA，離線也能用，資料存在手機裡）。
 
-- **網址**（開啟 GitHub Pages 後）：`https://dot7dot.github.io/Simple-Water-Town/`
+- [打開簡單喝水小鎮](https://dot7dot.github.io/Simple-Water-Town/)
 - **iPhone（Safari）**：分享 → 加入主畫面
 - **Android（Chrome）**：選單 → 安裝應用程式
 
@@ -19,7 +19,7 @@ A minimal, soft-grey take on Water Town: a top-down 2D grid of line-art plants w
 |---|---|---|
 | 畫面 | 3D 彩色漂浮小島 | 極簡灰色立體風格、2D 俯瞰格子（水是淡藍色格子） |
 | 下雨 | 3D 水滴 | 藍色線條與小圓圈 |
-| 植物 | 3D 模型 | 線條圖示（`assets/plants/`），還沒有圖示的植物先顯示 **X** |
+| 植物 | 3D 模型 | 44 種線條圖示，每種都有專屬律動和異色配色 |
 | 建築、種子、水源幣、商店、背包 | 有 | 沒有 |
 | 爬藤（長在牆上的植物） | 有 | 沒有（沒有建築就沒有牆） |
 
@@ -37,11 +37,17 @@ A minimal, soft-grey take on Water Town: a top-down 2D grid of line-art plants w
 
 原本需要建築才會出現的植物（鬱金香、向日葵、荷花、王蓮…）在這個版本不需要建築，只要環境和喝水量合適就會長出來。
 
-## 植物圖示
+## 找植物、收集異色
 
-圖示從三張線條圖示表裁切而來，對照表在 `js/data.js` 的 `PLANT_ICONS`。目前還沒有圖示、顯示為 X 的植物：
+- 點一塊空地，可查看依照當前濕度、地形和剩餘空間可能長出的植物。大型植物需要相鄰的 2×2 空地。
+- 每株自然生成的植物各自有 **1/10（10%）** 的機率是異色。顏色在小突起出現時就已決定，下次有效灌溉才會揭曉。移動、復甦或重新開啟遊戲都保留原色或異色。
+- 每片領地的初始植物固定為原色。更新前已長出的植物保留原色，舊存檔裡尚未決定顏色的小突起會在揭曉時抽一次。
+- 看到左上角的四芒星就代表是異色。進入「日記 → 圖鑑」可查看各領地的異色收集進度、首次發現日期，並在已收集的卡片上切換原色和異色。移除植物後仍會保留圖鑑紀錄。
+- 植物跟著每分鐘 96 拍的節奏律動，每四拍循環一次。相鄰的植物會稍微錯開節拍。在「設定」可關閉植物律動，系統開啟「減少動態效果」時也會停止律動。
 
-鳶尾花、蘋果樹、大橡樹、赫蕉、玉米、可可樹、神木木棉、巨型管蟲、腦珊瑚、海葵、管狀海綿、硨磲貝、桌形珊瑚
+## 植物圖示與動作
+
+小鎮 22 種、熱帶雨林 11 種、海底 11 種，圖示取自四張線條圖示表。原色和異色共用同一張透明 PNG，地圖、拍照和圖鑑共用 `js/plantArt.js` 中的配色。
 
 所有圖示的線條粗細都統一成同一個寬度：`tools/normalize_icons.py` 會從原始圖示表（`assets/icon-sources/`）裁出每個圖示，找出線條的中心線，再用同一支圓頭筆重新描一次（花心圓點、實心小葉片這類實心部分會保留）。
 
@@ -51,7 +57,7 @@ python3 tools/normalize_icons.py            # 重新產生 assets/plants/*.png
 python3 tools/normalize_icons.py --width 8  # 調整線條粗細（128×128 時的像素，預設 7.5）
 ```
 
-要補新圖示時，把它加進圖示表（或新的圖示表），在工具的 `ICONS` 加上對應，再把植物 id 加進 `js/data.js` 的 `PLANT_ICONS` 和 `sw.js` 的離線清單即可。
+新增物種時，在植物資料中加入定義，在工具的 `ICONS` 加上圖示位置並重新產生 PNG。`PLANT_ICONS` 會從物種清單自動產生。接著在 `js/plantArt.js` 的 `PLANT_ART` 設計動作與異色，在 `sw.js` 更新離線清單與快取版本，最後執行 `npm test` 檢查資料與圖檔。
 
 ## 和喝水小鎮放在同一個網域
 
@@ -65,7 +71,8 @@ css/app.css           極簡灰色立體風格（凸起 = 柔和雙陰影、按�
 js/main.js            啟動（先顯示載入畫面）
 js/app.js             UI 控制器（喝水、移動植物、日記、圖鑑、設定、拍照、領地切換）
 js/board.js           2D 俯瞰格子地（Canvas）：地形、植物圖示、藍色雨、驚嘆號、截圖
-js/game.js            遊戲規則（與喝水小鎮相同，可在 Node 測試）
+js/plantArt.js        各物種的動作、節拍、特效與異色配色
+js/game.js            遊戲規則、棲地判定與異色發現紀錄（可在 Node 測試）
 js/data.js            植物 / 水壺 / 小知識資料（沒有建築）
 js/realmdata.js       熱帶雨林與海底的地形與植物
 assets/plants/        植物線條圖示（統一線寬）

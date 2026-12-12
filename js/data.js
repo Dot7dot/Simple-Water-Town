@@ -11,6 +11,7 @@ export const ML_PER_COIN = 100;       // every 100 ml = 1 water coin
 export const DRINK_FACTOR = 0.5;      // beverages (not water) count half
 export const DEFAULT_GOAL = 2000;     // default daily goal in ml
 export const SPROUT_EVERY_ML = 500;   // a new natural sprout every 500 ml (effective)
+export const SHINY_CHANCE = 1 / 10;   // one independent roll per natural newcomer
 export const LEAF_EVERY_ML = 100;     // one more leaf every 100 ml (effective)
 export const PERFECT_MIN = 0.9;       // perfect range = 90% .. 150% of the goal
 export const PERFECT_MAX = 1.5;
@@ -126,7 +127,7 @@ const TOWN_PLANTS = [
     desc: { zh: '葉子平貼水面，喝水完美的日子會開出粉紅色的花。', en: 'Flat pads on the water; blooms pink on perfect days.' } },
   { id: 'lotus', habitat: ['water'], tiers: ['lush'], size: 1, bloom: true, fruit: true,
     name: { zh: '荷花', en: 'Lotus' },
-    desc: { zh: '只喜歡平靜的池塘，水分非常充足時才會出現，最後會結出蓮蓬。', en: 'Loves still ponds only. Appears when you are very hydrated and later grows seed pods.' } },
+    desc: { zh: '碧綠的圓葉托著荷花。小鎮水分豐沛時，水面上會冒出花苞，花謝後結成蓮蓬。', en: 'Round leaves cradle the blossom. In lush conditions, buds rise above the water and later form seed pods.' } },
   // --- shore ---
   { id: 'fern', habitat: ['shore'], tiers: ['low', 'good'], size: 1, bloom: false, fruit: false,
     name: { zh: '蕨類', en: 'Fern' },
@@ -158,16 +159,16 @@ const TOWN_PLANTS = [
     desc: { zh: '圓滾滾的灌木，完美喝水的日子會結出藍莓。', en: 'A round bush that grows blueberries on perfect days.' } },
   { id: 'tulip', habitat: ['grass'], tiers: ['good', 'lush'], size: 1, bloom: true, fruit: false,
     name: { zh: '鬱金香', en: 'Tulip' },
-    desc: { zh: '需要溫室培育球根才會在城市出現。', en: 'Needs a greenhouse to raise the bulbs.' } },
+    desc: { zh: '草地滋潤時，鬱金香會從球根探出頭，花苞像一只小杯子。', en: 'On moist grass, a little cup-shaped tulip peeks out from its bulb.' } },
   { id: 'sunflower', habitat: ['grass'], tiers: ['good', 'lush'], size: 1, bloom: true, fruit: true,
     name: { zh: '向日葵', en: 'Sunflower' },
-    desc: { zh: '風車旁的農田最適合向日葵，花謝後會結出瓜子。', en: 'Grows near windmill farms and makes seeds after blooming.' } },
+    desc: { zh: '花盤像一輪小太陽，花謝後會結出一顆顆瓜子。', en: 'A little sun on a stem. Seeds ripen where the petals used to be.' } },
   { id: 'apple', habitat: ['grass'], tiers: ['good', 'lush'], size: 1, bloom: true, fruit: true,
     name: { zh: '蘋果樹', en: 'Apple Tree' },
     desc: { zh: '需要蜜蜂幫忙授粉，開花之後會結出紅蘋果。', en: 'Needs bees to pollinate; red apples follow the blossoms.' } },
   { id: 'sakura', habitat: ['grass'], tiers: ['good', 'lush'], size: 1, bloom: true, fruit: false,
     name: { zh: '櫻花樹', en: 'Cherry Blossom' },
-    desc: { zh: '茶屋旁最美的風景，盛開時一片粉紅。', en: 'The prettiest sight next to a tea house.' } },
+    desc: { zh: '草地上的櫻花樹，盛開時風一吹就落下粉紅花雨。', en: 'When the breeze catches its branches, pink petals rain down over the grass.' } },
   { id: 'oak', habitat: ['grass'], tiers: ['lush'], size: 2, bloom: false, fruit: true,
     name: { zh: '大橡樹', en: 'Great Oak' },
     desc: { zh: '2×2 的巨大橡樹，需要非常多的水，會結出橡實。', en: 'A 2×2 mighty oak that drinks a lot and drops acorns.' } },
@@ -195,13 +196,7 @@ export const PLANTS = [
   ...TOWN_PLANTS.map((p) => ({ realm: 'town', ...(FLOATING.has(p.id) ? { float: true } : {}), ...p })),
   ...REALM_PLANTS,
 ];
-// Plants that have a line-art icon in assets/plants/; the others are drawn as an X for now.
-export const PLANT_ICONS = new Set([
-  'duckweed', 'waterlily', 'lotus', 'fern', 'reed', 'mushroom', 'willow', 'clover', 'dandelion', 'pine', 'berry', 'tulip',
-  'sunflower', 'sakura', 'cactus', 'barrel', 'aloe', 'succulent', 'palm',
-  'giantlily', 'hyacinth', 'treefern', 'banana', 'monstera', 'bromeliad', 'agave',
-  'crinoid', 'kelp', 'seafan', 'staghorn', 'seagrass',
-]);
+export const PLANT_ICONS = new Set(PLANTS.map((p) => p.id));
 export const PLANT_MAP = Object.fromEntries(PLANTS.map((p) => [p.id, p]));
 
 // Buildings / decorations. size = footprint, height = 1 or 2 cubes (never above 2x2x2).

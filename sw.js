@@ -1,16 +1,17 @@
 // Offline cache for Simple Water Town. Bump VERSION when files change.
 // Water Town lives on the same github.io domain, so this worker only ever touches caches named "swt-…".
 const PREFIX = 'swt-';
-const VERSION = `${PREFIX}v8`;
+const VERSION = `${PREFIX}v9`;
 const PLANTS = [
   '_sprout', 'duckweed', 'waterlily', 'lotus', 'fern', 'reed', 'mushroom', 'willow', 'clover', 'dandelion', 'pine', 'berry',
   'tulip', 'sunflower', 'sakura', 'cactus', 'barrel', 'aloe', 'succulent', 'palm', 'giantlily', 'hyacinth', 'treefern',
   'banana', 'monstera', 'bromeliad', 'agave', 'crinoid', 'kelp', 'seafan', 'staghorn', 'seagrass',
+  'iris', 'apple', 'oak', 'heliconia', 'maize', 'cacao', 'ceiba', 'tubeworm', 'braincoral', 'anemone', 'sponge', 'clam', 'tablecoral',
 ];
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css', './vendor/animate.min.css',
   './js/main.js', './js/app.js', './js/board.js', './js/loader.js', './js/data.js', './js/realmdata.js', './js/i18n.js',
-  './js/game.js', './js/ui.js', './js/icons.js',
+  './js/game.js', './js/ui.js', './js/icons.js', './js/plantArt.js',
   './icons/icon.svg', './icons/icon-thirsty.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
   ...PLANTS.map((p) => `./assets/plants/${p}.png`),
 ];
@@ -37,6 +38,14 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   e.respondWith(fetch(req).then((res) => {
-    const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); return res;
-  }).catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html'))));
+    if (res.ok) {
+      const copy = res.clone(); caches.open(VERSION).then((c) => c.put(req, copy));
+    }
+    return res;
+  }).catch(async () => {
+    const cache = await caches.open(VERSION);
+    const hit = await cache.match(req);
+    if (hit) return hit;
+    return req.mode === 'navigate' ? cache.match('./index.html') : Response.error();
+  }));
 });

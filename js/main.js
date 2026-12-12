@@ -1,4 +1,4 @@
-// Boot: show the loading screen with a tip immediately, then load the 3D app.
+// Boot: show the loading screen with a tip immediately, then load the board.
 import { setLang } from './i18n.js';
 import { showLoader, hideLoader } from './loader.js';
 
