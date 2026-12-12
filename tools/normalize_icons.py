@@ -1,6 +1,6 @@
 """Rebuild the plant icons in assets/plants/ with one uniform line width.
 
-The icons come from three hand-drawn sheets (assets/icon-sources/sheet1-3.png) whose lines are
+The icons come from four source sheets (assets/icon-sources/sheet1-4.png) whose lines are
 not equally thick, and scaling each icon to fill its square made the difference bigger. This tool
 cuts every icon out of its sheet, reduces its lines to a 1-pixel centre line (skeleton) and draws
 that centre line again with the same round pen for every icon.
@@ -20,7 +20,7 @@ from scipy import ndimage
 from skimage.morphology import remove_small_objects, skeletonize
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SHEETS = [os.path.join(ROOT, 'assets', 'icon-sources', f'sheet{i}.png') for i in (1, 2, 3)]
+SHEETS = [os.path.join(ROOT, 'assets', 'icon-sources', f'sheet{i}.png') for i in (1, 2, 3, 4)]
 OUT = os.path.join(ROOT, 'assets', 'plants')
 
 # inner edges of the rounded frames in each 1254x1254 sheet: (x0, x1) per column, (y0, y1) per row
@@ -28,9 +28,10 @@ BOXES = [
     ([(47, 306), (347, 606), (648, 906), (947, 1207)], [(50, 317), (358, 616), (654, 909), (948, 1213)]),
     ([(63, 320), (356, 610), (645, 897), (935, 1190)], [(69, 327), (366, 614), (653, 907), (945, 1198)]),
     ([(63, 320), (358, 608), (646, 896), (936, 1191)], [(70, 327), (367, 614), (654, 905), (945, 1198)]),
+    ([(64, 320), (360, 606), (648, 895), (938, 1190)], [(72, 326), (369, 613), (656, 903), (947, 1196)]),
 ]
 
-# plant id -> (sheet 1-3, icon 1-16 counted left to right, top to bottom)
+# plant id -> (sheet 1-4, icon 1-16 counted left to right, top to bottom)
 ICONS = {
     '_sprout': (1, 5),
     'duckweed': (3, 12), 'waterlily': (3, 7), 'lotus': (2, 7), 'fern': (2, 8), 'reed': (3, 9), 'mushroom': (1, 14),
@@ -38,25 +39,30 @@ ICONS = {
     'sunflower': (1, 4), 'sakura': (3, 15), 'cactus': (2, 11), 'barrel': (1, 3), 'aloe': (2, 6), 'succulent': (1, 7),
     'palm': (1, 12), 'giantlily': (3, 8), 'hyacinth': (2, 16), 'treefern': (3, 16), 'banana': (1, 1),
     'monstera': (1, 15), 'bromeliad': (3, 6), 'agave': (3, 5), 'crinoid': (1, 6), 'kelp': (3, 11),
-    'seafan': (3, 14), 'staghorn': (3, 10), 'seagrass': (2, 6),
+    'seafan': (3, 14), 'staghorn': (3, 10),
+    'iris': (4, 1), 'apple': (4, 2), 'oak': (4, 3), 'heliconia': (4, 4),
+    'maize': (4, 5), 'cacao': (4, 6), 'ceiba': (4, 7), 'tubeworm': (4, 8),
+    'braincoral': (4, 9), 'anemone': (4, 10), 'sponge': (4, 11), 'clam': (4, 12),
+    'tablecoral': (4, 13), 'seagrass': (4, 14),
 }
 # Icons with small solid parts (a flower's centre dot): those parts are kept filled,
 # everything else becomes a line of the common width.
 SOLID = {'sakura'}
 # Icons that are mostly filled shapes (leaflets): their outline is moved in or out evenly so the
 # lines get the common width while the filled leaflets stay whole.
-OFFSET = {'treefern', 'staghorn', 'dandelion'}
+OFFSET = {'treefern', 'staghorn', 'dandelion', 'apple', 'maize', 'oak', 'ceiba', 'heliconia'}
 
-INSET = 24      # stay clear of the frame's rounded corners
+INSETS = [24, 24, 24, 11]  # the fourth sheet has larger drawings
 WORK = 512      # drawing size; the result is scaled down to SIZE for smooth edges
 SIZE = 128
 
 
-def cut(sheet, box_index, frames):
-    cols, rows = frames
+def cut(sheet, box_index, sheet_index):
+    cols, rows = BOXES[sheet_index]
+    inset = INSETS[sheet_index]
     r, c = divmod(box_index - 1, 4)
     (x0, x1), (y0, y1) = cols[c], rows[r]
-    gray = np.asarray(sheet.crop((x0 + INSET, y0 + INSET, x1 - INSET, y1 - INSET)).convert('L'))
+    gray = np.asarray(sheet.crop((x0 + inset, y0 + inset, x1 - inset, y1 - inset)).convert('L'))
     ink = gray < 140
     return remove_small_objects(ink, max_size=30)
 
@@ -139,10 +145,10 @@ def main():
     args = ap.parse_args()
     radius = args.width * (WORK / SIZE) / 2
     sheets = [Image.open(p) for p in SHEETS]
-    halves = [line_half_width([cut(sh, b, BOXES[i]) for b in range(1, 17)]) for i, sh in enumerate(sheets)]
+    halves = [line_half_width([cut(sh, b, i) for b in range(1, 17)]) for i, sh in enumerate(sheets)]
     os.makedirs(args.out, exist_ok=True)
     for name, (si, bi) in ICONS.items():
-        icon = normalize(cut(sheets[si - 1], bi, BOXES[si - 1]), radius, halves[si - 1], 'solid' if name in SOLID else 'offset' if name in OFFSET else 'line')
+        icon = normalize(cut(sheets[si - 1], bi, si - 1), radius, halves[si - 1], 'solid' if name in SOLID else 'offset' if name in OFFSET else 'line')
         icon.save(os.path.join(args.out, f'{name}.png'))
     print(f'{len(ICONS)} icons written to {args.out} with {args.width}px lines')
 

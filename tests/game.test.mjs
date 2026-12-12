@@ -1,8 +1,10 @@
 // Rule tests for Simple Water Town: npm test
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import * as G from '../js/game.js';
-import { LAND_LEVELS, LEGACY_TERRAIN, PLANTS, PLANT_ICONS, BUILDINGS } from '../js/data.js';
+import { LAND_LEVELS, LEGACY_TERRAIN, PLANTS, PLANT_ICONS, BUILDINGS, SHINY_CHANCE, REALM_ORDER } from '../js/data.js';
+import { PLANT_ART, plantPose } from '../js/plantArt.js';
 
 const DAY = 86400000;
 const H = 3600e3;
@@ -261,6 +263,136 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   const w = G.addBottle(s, { name: 'x', capacity: 300, icon: 'cup' });
   G.drink(s, w.id, 'water', now + 3 * H);
   assert.equal(G.thirstInfo(s, now + 4 * H).overdue, false);
+}
+
+/* ---------------------------------------------------- complete art and offline cache */
+{
+  const sw = fs.readFileSync(new URL('../sw.js', import.meta.url), 'utf8');
+  const assets = vm.runInNewContext(sw + '\nASSETS', { self: { addEventListener() {} } });
+  for (const file of assets) assert.ok(fs.existsSync(new URL('../' + file, import.meta.url)), file);
+  assert.ok(assets.includes('./js/plantArt.js'));
+  assert.equal(PLANT_ICONS.size, PLANTS.length);
+  const images = new Set();
+  const dances = new Set();
+  for (const { id } of PLANTS) {
+    const path = `./assets/plants/${id}.png`;
+    assert.ok(assets.includes(path), 'precache ' + id);
+    const png = fs.readFileSync(new URL('../' + path, import.meta.url));
+    assert.equal(png.readUInt32BE(16), 128);
+    assert.equal(png.readUInt32BE(20), 128);
+    images.add(png.toString('base64'));
+    const art = PLANT_ART[id];
+    assert.match(art.light, /^#[0-9a-f]{6}$/);
+    assert.match(art.dark, /^#[0-9a-f]{6}$/);
+    const poses = Array.from({ length: 50 }, (_, i) => plantPose(art, i * 50, 2, 3));
+    assert.ok(poses.every((p) => Object.values(p).every(Number.isFinite)), id);
+    assert.ok(poses.some((p) => Math.abs(p.angle) > .01), 'moving ' + id);
+    assert.deepEqual(poses[0], plantPose(art, 2500, 2, 3), 'four beats loop seamlessly ' + id);
+    dances.add(JSON.stringify(poses));
+  }
+  assert.equal(images.size, PLANTS.length, 'distinct artwork for every plant');
+  assert.equal(dances.size, PLANTS.length, 'each plant has its own rhythm');
+}
+
+/* ---------------------------------------------------- one roll per successful encounter */
+{
+  assert.equal(SHINY_CHANCE, 1 / 10);
+  const s = G.createInitialState(now);
+  assert.ok(s.plants.every((p) => p.shiny === false));
+  let hits = 0;
+  // Sweep an evenly spaced grid, including the exclusive upper boundary.
+  for (let i = 0; i < 1000; i++) {
+    const values = [.5, .4, i / 1000];
+    const p = G.spawnNatural(s, now, () => values.shift());
+    assert.equal(values.length, 0);
+    assert.equal(p.shiny, i < 100);
+    if (p.shiny) hits++;
+    G.removePlant(s, p.id);
+  }
+  assert.equal(hits, 100);
+  assert.deepEqual(s.discovered.shiny, {}, 'hidden mounds never unlock cards');
+}
+
+/* ---------------------------------------------------- all realms, discovery, persistence */
+{
+  const s = G.createInitialState(now);
+  s.landLevel = MAX;
+  G.updateRealms(s, now);
+  s.realms.forest.landLevel = MAX;
+  G.updateRealms(s, now);
+  s.realms.sea.landLevel = MAX;
+  const bottle = G.addBottle(s, { name: 'B', capacity: 100, icon: 'flask' });
+  for (const id of REALM_ORDER) {
+    const R = G.realmView(s, id);
+    assert.ok(R.plants.every((p) => !p.shiny), 'realm starters do not roll');
+    const p = G.spawnNatural(R, now, () => .01);
+    assert.ok(p.shiny && p.mound);
+    assert.ok(!s.discovered.shiny[p.species]);
+    const spot = G.validPlantSpots(R, p.species, p.id).find((q) => q.x !== p.x || q.z !== p.z);
+    assert.ok(spot && G.movePlant(R, p.id, spot));
+  }
+  const saved = G.migrate(JSON.parse(JSON.stringify(s)));
+  const result = G.drink(saved, bottle.id, 'water', now, () => .99);
+  assert.equal(result.newShinies.length, REALM_ORDER.length);
+  for (const id of REALM_ORDER) {
+    const r = result.realms[id];
+    const [p] = r.revealed;
+    assert.ok(!p.mound && p.shiny, 'no reroll on reveal');
+    assert.deepEqual(r.newShinies, [p.species]);
+    assert.equal(saved.discovered.shiny[p.species], G.dayKey(now));
+    assert.ok(saved.discovered.plants[p.species]);
+  }
+  G.processDays(saved, now + 4 * DAY);
+  const rescued = G.drink(saved, bottle.id, 'water', now + 4 * DAY, () => .99);
+  assert.deepEqual(rescued.newShinies, []);
+  assert.equal(G.allPlants(saved).filter((p) => !p.dead && p.shiny).length, 3);
+  const p = saved.plants.find((q) => q.shiny);
+  G.removePlant(saved, p.id);
+  assert.equal(G.migrate(JSON.parse(JSON.stringify(saved))).discovered.shiny[p.species], G.dayKey(now));
+}
+
+/* ---------------------------------------------------- prior saves and repeated encounters */
+{
+  const old = G.createInitialState(now);
+  const b = G.addBottle(old, { name: 'water', capacity: 100, icon: 'flask' });
+  const mound = G.spawnNatural(old, now, () => .01);
+  old.discovered.plants[mound.species] = G.addDays(G.dayKey(now), -2);
+  delete old.discovered.shiny;
+  for (const p of old.plants) delete p.shiny;
+  const s = G.migrate(JSON.parse(JSON.stringify(old)));
+  assert.ok(s.plants.filter((p) => !p.mound).every((p) => p.shiny === false));
+  assert.deepEqual(s.discovered.shiny, {});
+  const first = G.drink(s, b.id, 'water', now, () => .01);
+  assert.deepEqual(first.newSpecies, []);
+  assert.deepEqual(first.newShinies, [mound.species], 'a known species can get a shiny card');
+  assert.equal(s.discovered.plants[mound.species], G.addDays(G.dayKey(now), -2));
+  const repeat = G.spawnNatural(s, now, () => .01);
+  assert.equal(repeat.species, mound.species);
+  const again = G.drink(s, b.id, 'water', now + DAY, () => .99);
+  assert.deepEqual(again.newShinies, []);
+  assert.equal(s.discovered.shiny[mound.species], G.dayKey(now));
+}
+
+/* ---------------------------------------------------- all species have suitable land */
+{
+  const s = G.createInitialState(now);
+  for (const realm of REALM_ORDER) {
+    const r = G.realmView(s, realm);
+    r.landLevel = MAX; r.plants = [];
+    const seen = new Set();
+    for (const amount of [0, 1000, 2000, 2600]) {
+      s.logs = [{ ts: now, amount, type: 'water' }];
+      for (const { sp, spots } of G.naturalOptions(r, now)) {
+        seen.add(sp.id);
+        const [spot] = spots;
+        assert.ok(G.canPlacePlant(r, sp.id, spot));
+        const corner = sp.size - 1;
+        assert.ok(G.plantsAtTile(r, spot.x + corner, spot.z + corner, now).includes(sp));
+      }
+    }
+    assert.deepEqual(seen, new Set(PLANTS.filter((p) => p.realm === realm).map((p) => p.id)));
+    G.updateRealms(s, now);
+  }
 }
 
 console.log('all tests passed');

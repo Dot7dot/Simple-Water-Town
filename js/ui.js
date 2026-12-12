@@ -43,7 +43,14 @@ function open(kind, html, { onClose, dismissable = true } = {}) {
       onClose && onClose();
     },
   };
-  if (dismissable) bd.addEventListener('click', () => api.close());
+  if (dismissable) {
+    // A sheet can open on a board pointerup. Ignore the synthetic touch
+    // click that follows it unless the gesture started on this backdrop.
+    let pressed = false;
+    bd.addEventListener('pointerdown', () => { pressed = true; });
+    bd.addEventListener('pointercancel', () => { pressed = false; });
+    bd.addEventListener('click', (e) => { if (pressed || e.detail === 0) api.close(); });
+  }
   panel.addEventListener('click', (e) => { if (e.target.closest('[data-close]')) api.close(); });
   stack.push(api);
   return api;

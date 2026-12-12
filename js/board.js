@@ -3,6 +3,7 @@
 // Same interface as Water Town's 3D scene (sync, select, showSpots, setGhost, rain, sparkle, capture…).
 import { GRID, PLANT_MAP, PLANT_ICONS, LAND_LEVELS } from './data.js';
 import { buildIndex, terrainAt, plantStage, plantStatus, landRect, nextLandCells, realmOf } from './game.js';
+import { PLANT_ART, plantPose, drawDetail, drawShine } from './plantArt.js';
 
 const BG = '#e8e8e8';
 const SH_DARK = '#c5c5c5';
@@ -35,13 +36,36 @@ export function preloadIcons() {
   const all = ['_sprout', ...PLANT_ICONS];
   return Promise.all(all.map((n) => new Promise((ok) => {
     const img = icon(n);
-    if (img.complete && img.naturalWidth) ok(); else { img.onload = ok; img.onerror = ok; }
+    if (img.complete) ok(); else { img.onload = ok; img.onerror = ok; }
   })));
 }
-export const iconURL = (species) => (PLANT_ICONS.has(species) ? `assets/plants/${species}.png` : null);
+export const iconURL = (species) => `assets/plants/${PLANT_ICONS.has(species) ? species : '_sprout'}.png`;
+
+// Tint the original alpha mask once per discovered species. The same palette
+// is used by the book, the movement preview and the exported photograph.
+const tinted = new Map();
+function sprite(id, shiny) {
+  const image = icon(id);
+  if (!image.naturalWidth) return icon('_sprout');
+  if (!shiny) return image;
+  if (!tinted.has(id)) {
+    const c = document.createElement('canvas');
+    c.width = image.naturalWidth; c.height = image.naturalHeight;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(image, 0, 0);
+    ctx.globalCompositeOperation = 'source-in';
+    const { light, dark } = PLANT_ART[id];
+    const fill = ctx.createLinearGradient(0, 0, 0, c.height);
+    fill.addColorStop(0, light); fill.addColorStop(1, dark);
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, 0, c.width, c.height);
+    tinted.set(id, c);
+  }
+  return tinted.get(id);
+}
 
 // icon size as a share of the tile, by growth stage (kept small so the tiles breathe)
-const STAGE_SIZE = { rotten: 0.5, mound: 0.4, sprout: 0.4, young: 0.48, mature: 0.56, bloom: 0.58, fruit: 0.6, dead: 0.5 };
+const STAGE_SIZE = { rotten: 0.5, mound: 0.4, sprout: 0.47, young: 0.52, mature: 0.56, bloom: 0.58, fruit: 0.6, dead: 0.5 };
 
 function roundRect(x, c, y, w, h, r) {
   x.beginPath();
@@ -78,7 +102,9 @@ export class Board {
     this.pops = new Map();
     this.puffs = [];
     this.labels = { clear: 'Tap to clear' };
-    this.bounceAt = 0;
+    this.bounceAt = -Infinity;
+    this.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    this.lastPaint = -Infinity;
     this.bindGestures();
     window.addEventListener('resize', () => this.resize());
     if (window.ResizeObserver) new ResizeObserver(() => this.resize()).observe(container);
@@ -121,6 +147,7 @@ export class Board {
 
   applyView() {
     const f = this.fit; if (!f) return;
+    this.resting = false;
     const z = this.zoom;
     const cell = f.cell * z;
     const cx = this.w / 2; const cy = f.top + f.availH / 2;
@@ -218,9 +245,14 @@ export class Board {
   /* ------------------------------------------------------------ state */
   sync(state, now) {
     const prevKey = this.key;
+    this.resting = false;
     this.state = state;
-    this.now = now;
     this.idx = buildIndex(state);
+    this.hasDancers = state.plants.some((p) => !p.stored && !p.wall && !p.dead && !p.mound);
+    this.hasHumus = state.plants.some((p) => !p.stored && !p.wall && p.rotten);
+    this.warnings = state.plants.filter((p) => !p.stored && !p.wall && !p.rotten)
+      .map((p) => ({ p, status: plantStatus(state, p, now) }))
+      .filter(({ p, status }) => p.dead || status.warn);
     this.realm = realmOf(state);
     this.key = `${this.realm}|${landRect(state).join(',')}`;
     if (prevKey && prevKey.split('|')[0] !== this.realm) { this.zoom = 1; this.panX = 0; this.panY = 0; } // a new realm starts fitted
@@ -229,10 +261,10 @@ export class Board {
     if (this.selected && !state.plants.some((p) => p.id === this.selected)) this.selected = null;
   }
 
-  select(id) { this.selected = id || null; }
-  showSpots(spots, size = 1) { this.spots = spots.filter((s) => !s.wall); this.spotSize = size; }
-  setGhost(spec, spot, valid) { this.ghost = spec && spot && !spot.wall ? { spec, spot, valid } : null; }
-  clearOverlay() { this.spots = null; this.ghost = null; }
+  select(id) { this.resting = false; this.selected = id || null; }
+  showSpots(spots, size = 1) { this.resting = false; this.spots = spots.filter((s) => !s.wall); this.spotSize = size; }
+  setGhost(spec, spot, valid) { this.resting = false; this.ghost = spec && spot && !spot.wall ? { spec, spot, valid } : null; }
+  clearOverlay() { this.resting = false; this.spots = null; this.ghost = null; }
 
   /* ------------------------------------------------------------- input */
   handleTap(e) {
@@ -253,10 +285,11 @@ export class Board {
 
   /* ------------------------------------------------------------- effects */
   rain(intensity = 1) {
+    if (this.reducedMotion.matches) return;
     const n = Math.round(55 * intensity);
     const now = performance.now();
     for (let i = 0; i < n; i++) {
-      this.drops.push({ x: Math.random() * this.w, y: -20 - Math.random() * this.h * 0.6, vy: 0.9 + Math.random() * 0.5, len: 10 + Math.random() * 10, round: Math.random() < 0.3 });
+      this.drops.push({ start: now, x: Math.random() * this.w, y: -20 - Math.random() * this.h * 0.6, vy: 0.9 + Math.random() * 0.5, len: 10 + Math.random() * 10, round: Math.random() < 0.3 });
     }
     this.bounceAt = now + 500;
     for (const p of this.state.plants) {
@@ -267,10 +300,13 @@ export class Board {
     }
   }
 
-  sparkle(id) { this.pops.set(id, performance.now()); }
+  sparkle(id) {
+    if (!this.reducedMotion.matches && this.state.plants.some((p) => p.id === id)) this.pops.set(id, performance.now());
+  }
 
   // a soft grey puff where humus was cleared away
   puff(x, z) {
+    if (this.reducedMotion.matches) return;
     const [cx, cy] = this.cellXY(x + 0.5, z + 0.5);
     this.puffs.push({ x: cx, y: cy, t: performance.now() });
   }
@@ -342,23 +378,20 @@ export class Board {
   }
 
   /* ------------------------------------------------------------- plants */
-  drawPlant(x, p, t, alpha = 1) {
+  drawPlant(x, p, t, alpha = 1, still = false) {
     const sp = PLANT_MAP[p.species];
     const size = sp.size;
     const s = this.cell * size;
     const [cx, cy] = this.cellXY(p.x, p.z);
     const stage = plantStage(p);
     let k = STAGE_SIZE[stage] * (1 + Math.min(p.perfectDays || 0, 8) * 0.012);
-    const pop = this.pops.get(p.id);
-    if (pop) {
-      const e = Math.min(1, (t - pop) / 600);
-      k *= e < 1 ? 1.15 * (1 - Math.pow(1 - e, 3)) - 0.15 * Math.sin(e * Math.PI) : 1;
-      if (e >= 1) this.pops.delete(p.id);
+    if (!still && !p.dead && this.pops.has(p.id)) {
+      const e = Math.max(0, (t - this.pops.get(p.id)) / 600);
+      if (e < 1) k *= 1 + .13 * Math.sin(e * Math.PI * 2) * (1 - e);
     }
     let sy = 1;
-    if (t < this.bounceAt + 600 && t > this.bounceAt) sy = 1 - Math.sin(((t - this.bounceAt) / 600) * Math.PI) * 0.08;
-    const w = s * k; const h = s * k * sy;
-    const ix = cx + (s - w) / 2; const iy = cy + (s - h) / 2 + (s * k - h) / 2;
+    if (!still && !p.dead && t < this.bounceAt + 600 && t > this.bounceAt) sy = 1 - Math.sin(((t - this.bounceAt) / 600) * Math.PI) * 0.08;
+    const w = s * k;
     if (stage === 'rotten') { // humus: a dark little heap of rotten leaves
       const mx = cx + s / 2; const my = cy + s * 0.56; const rw = w * 0.55; const rh = w * 0.3;
       x.save();
@@ -391,19 +424,29 @@ export class Board {
       x.restore();
       return;
     }
+    // Revealed seedlings already show their own silhouette. Keep the stem
+    // planted at the bottom of the icon during squash, stretch and swaying.
+    const art = PLANT_ART[p.species];
+    const pose = !still && !p.dead && this.state.plantMotion !== false ? plantPose(art, t, p.x, p.z) : null;
+    const img = sprite(p.species, p.shiny);
     x.save();
-    x.globalAlpha = alpha * (p.dead ? 0.3 : 0.88);
-    if (stage === 'sprout' && !p.dead) {
-      const img = icon('_sprout');
-      if (img.complete && img.naturalWidth) x.drawImage(img, ix, iy, w, h);
-    } else if (PLANT_ICONS.has(p.species)) {
-      const img = icon(p.species);
-      if (img.complete && img.naturalWidth) x.drawImage(img, ix, iy, w, h);
-    } else { // no icon yet: a small X
-      x.strokeStyle = '#8a8a8a'; x.lineWidth = Math.max(1.5, this.cell * 0.045); x.lineCap = 'round';
-      const m = s * 0.36;
-      x.beginPath(); x.moveTo(cx + m, cy + m); x.lineTo(cx + s - m, cy + s - m); x.moveTo(cx + s - m, cy + m); x.lineTo(cx + m, cy + s - m); x.stroke();
+    x.translate(cx + s / 2, cy + s / 2);
+    x.scale(s, s);
+    x.globalAlpha = alpha * (p.dead ? .3 : p.shiny ? 1 : .88);
+    if (pose && s >= 38) {
+      x.save();
+      drawDetail(x, art, pose, p.shiny ? art.dark : '#48585f');
+      x.restore();
     }
+    x.save();
+    x.translate(k * (pose?.dx || 0), k * (.5 + (pose?.dy || 0)));
+    if (pose) {
+      x.rotate(pose.angle);
+      x.scale(1 - pose.stretch * .58, 1 + pose.stretch);
+    }
+    if (img.width) x.drawImage(img, -k / 2, -k * sy, k, k * sy);
+    x.restore();
+    if (p.shiny) drawShine(x, pose?.phase || 0, art.dark);
     x.restore();
     if (p.dead) {
       x.save(); x.strokeStyle = SOFT; x.lineWidth = Math.max(1.5, this.cell * 0.04); x.lineCap = 'round';
@@ -435,7 +478,7 @@ export class Board {
     if (this.ghost && this.ghost.spec.type === 'plant') {
       const g = this.ghost;
       const ghostPlant = { ...g.spec.plant, x: g.spot.x, z: g.spot.z };
-      this.drawPlant(x, ghostPlant, t, 0.6);
+      this.drawPlant(x, ghostPlant, t, 0.6, this.reducedMotion.matches);
       const size = PLANT_MAP[ghostPlant.species].size;
       const [cx, cy] = this.cellXY(g.spot.x, g.spot.z);
       x.save(); x.lineWidth = Math.max(2, s * 0.05); x.strokeStyle = g.valid ? ACCENT : WARN;
@@ -477,18 +520,15 @@ export class Board {
       x.fillStyle = '#ffffff'; x.textBaseline = 'middle'; x.fillText(this.labels.clear, bx + fs * 0.55, by + bh / 2 + 0.5);
       x.restore();
     }
-    for (const p of st.plants) { // small red "!" on plants that will wither soon, "!!" on withered ones
-      if (p.stored || p.wall || p.rotten) continue;
-      const stt = plantStatus(st, p, this.now || Date.now());
-      if (p.dead) { stt.warn = true; stt.urgent = true; }
-      if (!stt.warn) continue;
+    for (const { p, status } of this.warnings) {
+      const urgent = p.dead || status.urgent;
       const size = PLANT_MAP[p.species].size;
       const [cx, cy] = this.cellXY(p.x + size, p.z);
-      const r = s * 0.13 * (1 + Math.abs(Math.sin(t / (stt.urgent ? 120 : 260))) * 0.15);
+      const r = s * 0.13 * (1 + Math.abs(Math.sin(t / (urgent ? 120 : 260))) * 0.15);
       x.save();
       x.fillStyle = WARN; x.beginPath(); x.arc(cx - s * 0.2, cy + s * 0.2, r, 0, Math.PI * 2); x.fill();
       x.fillStyle = '#ffffff'; x.font = `900 ${Math.round(r * 1.4)}px sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
-      x.fillText(stt.urgent ? '!!' : '!', cx - s * 0.2, cy + s * 0.21);
+      x.fillText(urgent ? '!!' : '!', cx - s * 0.2, cy + s * 0.21);
       x.restore();
     }
   }
@@ -513,10 +553,10 @@ export class Board {
     x.lineWidth = Math.max(1.5, this.cell * 0.04);
     for (let i = this.drops.length - 1; i >= 0; i--) {
       const d = this.drops[i];
-      d.y += d.vy * 16;
-      if (d.y > this.h + 20) { this.drops.splice(i, 1); continue; }
+      const y = d.y + d.vy * (t - d.start);
+      if (y > this.h + 20) { this.drops.splice(i, 1); continue; }
       x.beginPath();
-      if (d.round) x.arc(d.x, d.y, this.cell * 0.05, 0, Math.PI * 2); else { x.moveTo(d.x, d.y); x.lineTo(d.x, d.y + d.len); }
+      if (d.round) x.arc(d.x, y, this.cell * 0.05, 0, Math.PI * 2); else { x.moveTo(d.x, y); x.lineTo(d.x, y + d.len); }
       x.stroke();
     }
     for (let i = this.ripples.length - 1; i >= 0; i--) {
@@ -531,22 +571,33 @@ export class Board {
     x.restore();
   }
 
-  loop() {
+  loop(t) {
     requestAnimationFrame(this.loop);
+    if (!this.state || document.hidden) return;
+    // Paint the final still frame once, then wait for a view or state change.
+    const idleMotion = !this.reducedMotion.matches && (this.selected || this.warnings.length ||
+      this.hasHumus || (this.hasDancers && this.state.plantMotion !== false));
+    const rest = !idleMotion && !this.pops.size && !this.drops.length && !this.ripples.length &&
+      !this.puffs.length && t >= this.bounceAt + 600;
+    if (rest && this.resting) return;
+    // Keep gestures responsive, but don't repaint an idle garden at 120 Hz.
+    if (!this.pointers.size && !this.drops.length && t - this.lastPaint < 32) return;
+    if (!this.container.clientWidth) return;
+    this.resting = rest;
+    this.lastPaint = t;
+    for (const [id, start] of this.pops) if (t - start >= 600) this.pops.delete(id);
     const x = this.ctx;
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.fillStyle = BG;
     x.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    if (!this.state) return;
     x.drawImage(this.tileLayer(), 0, 0);
     x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const t = performance.now();
     for (const p of this.state.plants) {
       if (p.stored || p.wall) continue;
       const moving = this.ghost && this.ghost.spec.type === 'plant' && this.ghost.spec.plant.id === p.id;
-      this.drawPlant(x, p, t, moving ? 0.25 : 1);
+      this.drawPlant(x, p, t, moving ? 0.25 : 1, this.reducedMotion.matches);
     }
-    this.drawOverlays(x, t);
+    this.drawOverlays(x, this.reducedMotion.matches ? 0 : t);
     this.drawPuffs(x, t);
     this.drawRain(x, t);
   }
@@ -564,8 +615,7 @@ export class Board {
     const saved = { cell: this.cell, ox: this.ox, oy: this.oy, locked: this.locked };
     this.cell = cell; this.ox = pad - x0 * cell; this.oy = pad - z0 * cell; this.locked = [];
     this.drawTiles(x);
-    const t = performance.now() + 1e6;
-    for (const p of this.state.plants) if (!p.stored && !p.wall) this.drawPlant(x, p, t);
+    for (const p of this.state.plants) if (!p.stored && !p.wall) this.drawPlant(x, p, 0, 1, true);
     Object.assign(this, saved);
     return cv.toDataURL('image/png');
   }

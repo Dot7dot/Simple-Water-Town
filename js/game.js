@@ -2,7 +2,7 @@
 import {
   GRID, TERRAIN, OLD_TOWN_TERRAIN, OLD_FOREST_TERRAIN, LEGACY_TERRAIN, LAND_LEVELS, ML_PER_COIN, DRINK_FACTOR, DEFAULT_GOAL, SPROUT_EVERY_ML, LEAF_EVERY_ML,
   PERFECT_MIN, PERFECT_MAX, DIE_AFTER_DRY_DAYS, DAILY_WATER_LIMIT, LIMIT_WARN_MARGIN, HOURLY_WATER_LIMIT, ROT_EVERY_ML, SEED_PRICE, TIERS, TIER_ORDER,
-  PLANTS, PLANT_MAP, BUILDINGS, BUILDING_MAP, BOTTLE_PRESETS,
+  PLANTS, PLANT_MAP, BUILDINGS, BUILDING_MAP, BOTTLE_PRESETS, SHINY_CHANCE,
   REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL,
 } from './data.js';
 
@@ -120,7 +120,7 @@ export function createInitialState(now, lang = 'zh') {
     leafCarry: 0,
     diary: {},
     lastProcessed: today,
-    discovered: { plants: {}, buildings: {} },
+    discovered: { plants: {}, shiny: {}, buildings: {} },
     seenReview: null,
     perfectStreak: 0,
     welcomed: false,
@@ -137,11 +137,15 @@ export function migrate(state) {
   state.inventory ||= { buildings: {}, seeds: 0 };
   state.inventory.buildings ||= {};
   state.discovered ||= { plants: {}, buildings: {} };
+  state.discovered.plants ||= {};
+  state.discovered.shiny ||= {};
   state.diary ||= {};
   state.leafCarry ||= 0;
   state.goal ||= DEFAULT_GOAL;
   const todayKey = dayKey(Date.now());
   for (const p of state.plants.concat(...Object.values(state.realms || {}).map((r) => r.plants || []))) {
+    // Old plants keep their original appearance. Pre-update mounds roll only on reveal.
+    if (!p.mound) p.shiny ??= false;
     if (p.dead && !p.rotten && (!p.diedOn || dayDiff(p.diedOn, todayKey) >= 1)) { p.rotten = true; p.rottenOn = p.rottenOn || todayKey; }
   }
   state.remindHours ??= 3;
@@ -180,12 +184,12 @@ function fitToLand(state) {
   return outside.length;
 }
 
-function addPlant(state, speciesId, spot, today, mound = false) {
+function addPlant(state, speciesId, spot, today, { mound = false, shiny = false } = {}) {
   const p = {
     id: nid(state, 'p'), species: speciesId,
     x: spot.wall ? null : spot.x, z: spot.wall ? null : spot.z,
     wall: spot.wall ? { ...spot.wall } : null,
-    stored: false,
+    stored: false, shiny,
     born: today, lastWatered: today,
     wateredDays: 0, perfectDays: 0, leaves: 1,
     dead: false, diedOn: null,
@@ -193,8 +197,18 @@ function addPlant(state, speciesId, spot, today, mound = false) {
   // a natural newcomer first shows up as a little mound; it is only discovered once it grows
   if (mound) p.mound = true;
   state.plants.push(p);
-  if (!mound && !state.discovered.plants[speciesId]) state.discovered.plants[speciesId] = today;
+  if (!mound) recordDiscovery(state, p, today);
   return p;
+}
+
+// Discovery belongs to the shared book, even after a plant is gone.
+function recordDiscovery(state, p, today) {
+  const { plants, shiny } = state.discovered;
+  const first = !plants[p.species];
+  const firstShiny = p.shiny && !shiny[p.species];
+  if (first) plants[p.species] = today;
+  if (firstShiny) shiny[p.species] = today;
+  return { first, firstShiny };
 }
 
 /* ------------------------------------------------------------- bottles */
@@ -554,9 +568,9 @@ function tiersByDistance(tier) {
   return [...TIER_ORDER].sort((a, b) => Math.abs(TIER_ORDER.indexOf(a) - i) - Math.abs(TIER_ORDER.indexOf(b) - i));
 }
 
-// Natural sprout: choose a species that fits the current hydration tier and an empty spot whose
-// natural environment fits that species.
-export function spawnNatural(state, now, rnd = Math.random) {
+// The tile inspector and the actual encounter use exactly the same habitats,
+// multi-cell footprints and moisture fallback.
+export function naturalOptions(state, now) {
   const idx = buildIndex(state);
   const spots1 = freeGroundSpots(state, idx, 1);
   const spots2 = freeGroundSpots(state, idx, 2);
@@ -570,20 +584,27 @@ export function spawnNatural(state, now, rnd = Math.random) {
       const spots = pool.filter((s) => speciesMatches(sp, s.tokens));
       if (spots.length) options.push({ sp, spots });
     }
-    if (!options.length) continue;
-    const pick = pickWeighted(options, (o) => {
-      let w = 1;
-      if (o.sp.requires) w *= 2;              // reward the player's purchases
-      if (o.sp.tiers.length === 1) w *= 1.4;  // tier specialists feel special
-      if (o.sp.size === 2) w *= 0.6;
-      if (o.sp.kind === 'wall') w *= 0.8;
-      return w;
-    }, rnd);
-    const spot = pick.spots[Math.floor(rnd() * pick.spots.length)];
-    const p = addPlant(state, pick.sp.id, spot.wall ? { wall: spot.wall } : { x: spot.x, z: spot.z }, dayKey(now), true);
-    return p;
+    if (options.length) return options;
   }
-  return null;
+  return [];
+}
+
+export function plantsAtTile(state, x, z, now) {
+  return naturalOptions(state, now).filter(({ sp, spots }) => spots.some((s) =>
+    x >= s.x && z >= s.z && x < s.x + sp.size && z < s.z + sp.size
+  )).map(({ sp }) => sp);
+}
+
+export function spawnNatural(state, now, rnd = Math.random) {
+  const pick = pickWeighted(naturalOptions(state, now), ({ sp }) => {
+    let w = 1;
+    if (sp.tiers.length === 1) w *= 1.4;
+    if (sp.size === 2) w *= 0.6;
+    return w;
+  }, rnd);
+  if (!pick) return null;
+  const spot = pick.spots[Math.floor(rnd() * pick.spots.length)];
+  return addPlant(state, pick.sp.id, spot, dayKey(now), { mound: true, shiny: rnd() < SHINY_CHANCE });
 }
 
 // What would a seed grow into on this spot?
@@ -622,7 +643,7 @@ export function plantSeed(state, spot, now, rnd = Math.random) {
   const species = seedSpecies(state, spot, now, rnd);
   if (!species) return null;
   state.inventory.seeds -= 1;
-  return addPlant(state, species, spot, dayKey(now));
+  return addPlant(state, species, spot, dayKey(now), { shiny: rnd() < SHINY_CHANCE });
 }
 
 /* ----------------------------------------------------------- drinking */
@@ -662,6 +683,7 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   const newRealms = updateRealms(state, now);
   const after = before + eff;
   const newSpecies = Object.values(realms).flatMap((r) => r.newSpecies);
+  const newShinies = Object.values(realms).flatMap((r) => r.newShinies);
 
   // too much water: every 100 ml past the daily cap rots one land plant (roots drown);
   // plants that live in water are not harmed
@@ -678,7 +700,7 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
     }
   }
   return {
-    log, coins, bonus, ...realms.town, realms, newRealms, watered, newSpecies, rotted,
+    log, coins, bonus, ...realms.town, realms, newRealms, watered, newSpecies, newShinies, rotted,
     capped, noGrowth: eff <= 0,
     limit: limitInfo(state, now),
     reachedGoal: before < state.goal && after >= state.goal,
@@ -686,7 +708,7 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   };
 }
 
-const noGrowth = () => ({ sprouts: [], revealed: [], revived: [], newSpecies: [], grown: [], full: false, land: null, watered: 0 });
+const noGrowth = () => ({ sprouts: [], revealed: [], revived: [], newSpecies: [], newShinies: [], grown: [], full: false, land: null, watered: 0 });
 
 // irrigation, leaves, land expansion and new sprouts for one realm
 function growRealm(state, eff, today, now, rnd) {
@@ -703,11 +725,15 @@ function growRealm(state, eff, today, now, rnd) {
   // mounds from an earlier drink are watered now and grow into their plant
   const revealed = [];
   const newSpecies = [];
+  const newShinies = [];
   for (const p of state.plants) {
     if (!p.mound || p.dead) continue;
+    p.shiny ??= rnd() < SHINY_CHANCE;
     p.mound = false;
     revealed.push(p);
-    if (!state.discovered.plants[p.species]) { state.discovered.plants[p.species] = today; newSpecies.push(p.species); }
+    const { first, firstShiny } = recordDiscovery(state, p, today);
+    if (first) newSpecies.push(p.species);
+    if (firstShiny) newShinies.push(p.species);
   }
 
   // 1) irrigation: every drink waters every living plant
@@ -739,7 +765,7 @@ function growRealm(state, eff, today, now, rnd) {
     sprouts.push(p);
   }
   if (!full) state.sproutProgress = Math.min(state.sproutProgress, SPROUT_EVERY_ML * 2);
-  return { sprouts, revealed, revived, newSpecies, grown: [...grown], full, land, watered: alive.length };
+  return { sprouts, revealed, revived, newSpecies, newShinies, grown: [...grown], full, land, watered: alive.length };
 }
 
 /* ------------------------------------------------- water intoxication limits */
