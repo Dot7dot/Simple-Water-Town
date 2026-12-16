@@ -116,6 +116,7 @@ body.thirsty-mode .brand-logo { background-image: url('../icons/icon-thirsty.svg
 #view-city { overflow: hidden; }
 .city-canvas { position: absolute; inset: 0; }
 .board-canvas { display: block; touch-action: none; }
+.board-overlay { position: absolute; inset: 0; pointer-events: none; }
 .fab.zoom-reset[hidden] { display: none; }
 .zoom-pair { display: flex; flex-direction: column; border-radius: 14px; box-shadow: var(--raise); }
 .zoom-pair .fab { box-shadow: none; height: 42px; }
