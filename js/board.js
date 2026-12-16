@@ -255,6 +255,9 @@ export class Board {
     this.tiles = new THREE.Group(); scene.add(this.tiles);
     this.plants = new THREE.Group(); scene.add(this.plants);
     this.ghostGroup = new THREE.Group(); scene.add(this.ghostGroup);
+    // outlines (selection, free spots, the spot being tried, next land) lie on the tiles, under the plants
+    this.marks = new THREE.Group(); scene.add(this.marks);
+    this.selMark = null;
     this.entries = [];
     this.raycaster = new THREE.Raycaster();
     this.offset = [0, 0];
@@ -476,16 +479,17 @@ export class Board {
     if (prevKey !== this.key) { this.layout(); this.buildTiles(); }
     this.buildPlants();
     if (this.selected && !state.plants.some((p) => p.id === this.selected)) this.selected = null;
+    this.buildMarks();
   }
 
-  select(id) { this.resting = false; this.selected = id || null; }
-  showSpots(spots, size = 1) { this.resting = false; this.spots = spots.filter((s) => !s.wall); this.spotSize = size; }
+  select(id) { this.resting = false; this.selected = id || null; this.buildMarks(); }
+  showSpots(spots, size = 1) { this.resting = false; this.spots = spots.filter((s) => !s.wall); this.spotSize = size; this.buildMarks(); }
   setGhost(spec, spot, valid) {
     this.resting = false;
     this.ghost = spec && spot && !spot.wall ? { spec, spot, valid } : null;
     this.buildGhost();
   }
-  clearOverlay() { this.resting = false; this.spots = null; this.ghost = null; this.buildGhost(); }
+  clearOverlay() { this.resting = false; this.spots = null; this.ghost = null; this.buildGhost(); this.buildMarks(); }
 
   /* ------------------------------------------------------------- tiles */
   tileGeo(x, z, water) {
@@ -613,6 +617,66 @@ export class Board {
     const e = this.makeEntry({ ...g.spec.plant, x: g.spot.x, z: g.spot.z }, 0.6);
     this.ghostEntry = e;
     this.ghostGroup.add(e.obj);
+    this.buildMarks();
+  }
+
+  /* ------------------------------------------------------------- outlines */
+  // A flat ribbon along the outline of some cells, lying just on top of their tiles.
+  // Being part of the 3D scene, plants standing in front of it hide it, as they should.
+  ribbon(cells, { shrink = 0.9, width = 0.04, color = ACCENT, opacity = 1, dash = null, ground = false } = {}) {
+    const n = cells.length;
+    const c0 = cells.reduce((a, [cx, cz]) => { const c = centroid(triVerts(cx, cz)); return [a[0] + c[0] / n, a[1] + c[1] / n]; }, [0, 0]);
+    const y = ground ? 0.004 : Math.max(...cells.map(([cx, cz]) => this.topOf(cx, cz))) + 0.004;
+    const pos = []; const idx = [];
+    const quad = (a, b) => {
+      const dx = b[0] - a[0]; const dz = b[1] - a[1]; const len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len; const uz = dz / len; const nx = -uz * width / 2; const nz = ux * width / 2;
+      // stretch each piece by half a width so the corners close up
+      const ax = a[0] - ux * width / 2; const az = a[1] - uz * width / 2; const bx = b[0] + ux * width / 2; const bz = b[1] + uz * width / 2;
+      const i = pos.length / 3;
+      for (const [px, pz] of [[ax + nx, az + nz], [ax - nx, az - nz], [bx - nx, bz - nz], [bx + nx, bz + nz]]) pos.push(px - this.offset[0], y, pz - this.offset[1]);
+      idx.push(i, i + 1, i + 2, i, i + 2, i + 3);
+    };
+    for (const [a0, b0] of outline(cells)) {
+      const a = [c0[0] + (a0[0] - c0[0]) * shrink, c0[1] + (a0[1] - c0[1]) * shrink];
+      const b = [c0[0] + (b0[0] - c0[0]) * shrink, c0[1] + (b0[1] - c0[1]) * shrink];
+      if (!dash) { quad(a, b); continue; }
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]); const [on, off] = dash;
+      // centre the dashes on each edge so every corner looks the same
+      const count = Math.max(1, Math.round((len + off) / (on + off)));
+      const step = len / count; const piece = step * on / (on + off);
+      for (let k = 0; k < count; k++) {
+        const s0 = (k * step + (step - piece) / 2) / len; const s1 = s0 + piece / len;
+        quad([a[0] + (b[0] - a[0]) * s0, a[1] + (b[1] - a[1]) * s0], [a[0] + (b[0] - a[0]) * s1, a[1] + (b[1] - a[1]) * s1]);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 1;
+    this.marks.add(mesh);
+    return mesh;
+  }
+
+  buildMarks() {
+    for (const m of this.marks.children) { m.geometry.dispose(); m.material.dispose(); }
+    this.marks.clear();
+    this.selMark = null;
+    this.resting = false;
+    const st = this.state; if (!st) return;
+    // land that the next expansion opens
+    for (const c of this.locked || []) this.ribbon([[c.x, c.z]], { shrink: 0.78, width: 0.025, color: SOFT, dash: [0.07, 0.07], ground: true });
+    if (this.spots) for (const sp of this.spots) this.ribbon(footprint(sp.x, sp.z, this.spotSize), { shrink: 0.7, width: 0.03, dash: [0.08, 0.055] });
+    if (this.ghost && this.ghost.spec.type === 'plant') {
+      const g = this.ghost; const size = PLANT_MAP[g.spec.plant.species].size;
+      this.ribbon(footprint(g.spot.x, g.spot.z, size), { width: 0.045, color: g.valid ? ACCENT : WARN });
+    }
+    if (this.selected) {
+      const p = st.plants.find((q) => q.id === this.selected);
+      if (p && !p.stored && !p.wall) this.selMark = this.ribbon(footprint(p.x, p.z, PLANT_MAP[p.species].size), { width: 0.045 });
+    }
   }
 
   /* ------------------------------------------------------------- input */
@@ -724,19 +788,6 @@ export class Board {
   }
 
   /* ------------------------------------------------------------- overlay */
-  // stroke the outline of some cells on top of their tiles
-  strokeCells(x, cells, shrink = 0.86) {
-    const c0 = cells.reduce((a, [cx, cz]) => { const c = centroid(triVerts(cx, cz)); return [a[0] + c[0] / cells.length, a[1] + c[1] / cells.length]; }, [0, 0]);
-    const top = Math.max(...cells.map(([cx, cz]) => (this.state ? this.topOf(cx, cz) : LAND_TOP)));
-    x.beginPath();
-    for (const [a, b] of outline(cells)) {
-      const pa = this.screen(this.world(c0[0] + (a[0] - c0[0]) * shrink, c0[1] + (a[1] - c0[1]) * shrink, top + 0.002));
-      const pb = this.screen(this.world(c0[0] + (b[0] - c0[0]) * shrink, c0[1] + (b[1] - c0[1]) * shrink, top + 0.002));
-      x.moveTo(pa[0], pa[1]); x.lineTo(pb[0], pb[1]);
-    }
-    x.stroke();
-  }
-
   // where to draw the 2D bits of a plant: the icon's middle on screen, and how many pixels one tile unit is
   anchor(e) {
     const mid = e.base.clone(); mid.y += (e.lift || 0) + (e.iconH * 0.5);
@@ -753,29 +804,6 @@ export class Board {
     const st = this.state;
     const lw = Math.max(1.5, this.w / 260);
     x.lineCap = 'round'; x.lineJoin = 'round';
-    // land that the next expansion opens
-    if (this.locked?.length) {
-      x.save(); x.setLineDash([5, 5]); x.strokeStyle = SOFT; x.lineWidth = lw * 0.8;
-      for (const c of this.locked) this.strokeCells(x, [[c.x, c.z]], 0.78);
-      x.restore();
-    }
-    if (this.spots) {
-      x.save(); x.setLineDash([6, 4]); x.strokeStyle = ACCENT; x.lineWidth = lw;
-      for (const sp of this.spots) this.strokeCells(x, footprint(sp.x, sp.z, this.spotSize), 0.7);
-      x.restore();
-    }
-    if (this.ghost && this.ghost.spec.type === 'plant') {
-      const g = this.ghost; const size = PLANT_MAP[g.spec.plant.species].size;
-      x.save(); x.lineWidth = lw * 1.3; x.strokeStyle = g.valid ? ACCENT : WARN;
-      this.strokeCells(x, footprint(g.spot.x, g.spot.z, size), 0.92); x.restore();
-    }
-    if (this.selected) {
-      const p = st.plants.find((q) => q.id === this.selected);
-      if (p && !p.stored && !p.wall) {
-        x.save(); x.lineWidth = lw * 1.3; x.strokeStyle = ACCENT; x.globalAlpha = 0.75 + Math.sin(t / 180) * 0.25;
-        this.strokeCells(x, footprint(p.x, p.z, PLANT_MAP[p.species].size), 0.92); x.restore();
-      }
-    }
     // the plant art's small moves (ripples, bubbles, pollen…), shiny sparkles, bloom and fruit marks
     const list = this.ghostEntry ? [...this.entries, this.ghostEntry] : this.entries;
     for (const e of list) {
@@ -898,6 +926,7 @@ export class Board {
 
   render(t, still = false) {
     this.animate(t, still);
+    if (this.selMark) this.selMark.material.opacity = still ? 1 : 0.75 + Math.sin(t / 180) * 0.25;
     this.renderer.render(this.scene, this.camera);
     this.drawOverlay(t, still);
   }
@@ -930,11 +959,11 @@ export class Board {
     this.layout();
     this.target.copy(this.fitCenter);
     this.applyView();
-    this.ghostGroup.visible = false;
+    this.ghostGroup.visible = false; this.marks.visible = false;
     this.animate(0, true);
     this.renderer.render(this.scene, this.camera);
     const url = this.canvas.toDataURL('image/png');
-    this.ghostGroup.visible = true;
+    this.ghostGroup.visible = true; this.marks.visible = true;
     Object.assign(this, { theta: saved.theta, phi: saved.phi, zoom: saved.zoom, insets: saved.insets, fitRect: null });
     this.target.copy(saved.target);
     this.layout();
