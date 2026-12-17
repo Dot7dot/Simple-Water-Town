@@ -613,6 +613,7 @@ export function spawnNatural(state, now, rnd = Math.random) {
     let w = 1;
     if (sp.tiers.length === 1) w *= 1.4;
     if (sp.size === 2) w *= 0.6;
+    if (sp.theme) w *= 2; // each gardener's own plants turn up more often in their garden
     return w;
   }, rnd);
   if (!pick) return null;
