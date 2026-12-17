@@ -10,6 +10,7 @@ export function createTutorial({ steps, onEnd }) {
   let index = -1;
   let showAt = 0;          // the current step appears after its delay
   let missingSince = 0;    // how long the step's target has been gone
+  let side = null;         // where the card sits for this step ('above' / 'below'), kept so it never flickers
   let raf = 0;
   let running = false;
 
@@ -64,6 +65,7 @@ export function createTutorial({ steps, onEnd }) {
     index = i;
     const step = steps[i];
     missingSince = 0;
+    side = null;
     showAt = performance.now() + (step.delay || 0);
     root.classList.remove('show');
     renderBubble(step);
@@ -89,14 +91,24 @@ export function createTutorial({ steps, onEnd }) {
     set(blocks[3], x + w, y, W - x - w, h);
     set(cap, x, y, w, h);
     cap.style.display = step.wait ? 'none' : '';
-    // the card goes above or below the spotlight, wherever there is more room
+    // the card goes above or below the spotlight, wherever there is more room. Once a side is
+    // chosen it stays for the whole step (a dancing plant moves a little every frame, and the
+    // card must not jump back and forth); it only moves when that side no longer has room.
     const bh = bubble.offsetHeight;
     const top = 12 + (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-t')) || 0);
     let by;
     if (!r) by = (H - bh) / 2;
-    else if (y - 14 - bh >= top && (y > H - y - h || H - (y + h) - 14 < bh + 12)) by = y - 14 - bh;
-    else if (H - (y + h) - 14 >= bh + 12) by = y + h + 14;
-    else by = top;
+    else {
+      const fitsAbove = y - 14 - bh >= top;
+      const fitsBelow = H - (y + h) - 14 >= bh + 12;
+      const SLACK = 10;   // a kept side may be a little short before the card gives up on it
+      const keep = (side === 'above' && y - 14 - bh >= top - SLACK)
+        || (side === 'below' && H - (y + h) - 14 >= bh + 12 - SLACK);
+      if (!keep) {
+        side = fitsAbove && (y > H - y - h || !fitsBelow) ? 'above' : fitsBelow ? 'below' : null;
+      }
+      by = side === 'above' ? y - 14 - bh : side === 'below' ? y + h + 14 : top;
+    }
     bubble.style.top = `${Math.round(by)}px`;
   }
 
