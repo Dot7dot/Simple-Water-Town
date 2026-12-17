@@ -116,8 +116,8 @@ export const LAND_LEVELS = [];
   }
 }
 
-// Harvest: coins for a plant by growth stage (2x2 plants give three times as much); shiny plants give five times.
-export const HARVEST_COINS = { sprout: 1, young: 2, mature: 4, bloom: 6, fruit: 10 };
+// Harvest (the only way to earn water coins): coins for a grown plant by growth stage (2x2 plants give three times as much); shiny plants give five times.
+export const HARVEST_COINS = { mature: 4, bloom: 6, fruit: 10 }; // only grown plants can be harvested
 export const HARVEST_BIG = 3;
 export const SHINY_HARVEST = 5;
 

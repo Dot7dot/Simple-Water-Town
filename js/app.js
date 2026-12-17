@@ -609,6 +609,20 @@ async function harvest(p) {
   if (p.shiny) confetti(40);
 }
 
+// a sprout or seedling can't be harvested yet: its button only removes it (shiny ones ask first)
+async function removeYoung(p) {
+  if (p.shiny && !(await confirmBox(t('removeShinyQ', { name: plantName(p.species) }), { danger: true, okText: t('remove') }))) return;
+  const big = PLANT_MAP[p.species].size === 2;
+  board.puff(p.x + (big ? 0.5 : 0), p.z + (big ? 0.5 : 0));
+  G.removePlant(R(), p.id);
+  save();
+  deselect();
+  haptic(15);
+  board.sync(R(), now());
+  renderAll();
+  toast(t('youngRemoved', { name: plantName(p.species) }), { icon: ICON.trash, ms: 2000 });
+}
+
 // humus is cleared with one tap
 function clearHumus(p) {
   board.puff(p.x, p.z);
@@ -645,6 +659,7 @@ function renderInfo() {
   else lines.push(`<span class="pill ${st.warn ? 'red' : ''}">${t('daysDry', { n: st.daysDry })}</span>`);
   if (!p.dead && st.urgent) lines.push(`<span class="pill red">${t('dieToday')}</span>`);
   else if (!p.dead && st.warn) lines.push(`<span class="pill red">${t('dieWarn', { n: st.daysLeft + 1 })}</span>`);
+  if (!p.dead && !G.canHarvest(p)) lines.push(`<span class="pill">${t('harvestLater')}</span>`);
   if (!p.dead) {
     lines.push(`<span class="pill">${t('leaves')} ${p.leaves}</span>`);
     lines.push(`<span class="pill">${t('perfectDays')} ${p.perfectDays}</span>`);
@@ -657,11 +672,12 @@ function renderInfo() {
       <button class="icon-btn info-close" data-i="close" aria-label="${t('close')}">${ICON.close}</button></div>
     <div class="info-lines">${lines.join('')}</div>
     <div class="info-actions">
-      ${G.harvestValue(p) ? `<button class="btn sm primary harvest-btn" data-i="harvest">${ICON.harvest}${t('harvestFor', { n: G.harvestValue(p) })}</button>` : ''}
+      ${p.dead ? '' : G.canHarvest(p)
+        ? `<button class="btn sm primary harvest-btn" data-i="harvest">${ICON.harvest}${t('harvestFor', { n: G.harvestValue(p) })}</button>`
+        : `<button class="btn sm harvest-btn" data-i="removeYoung">${ICON.trash}${t('remove')}</button>`}
       <button class="btn sm" data-i="card">${ICON.book}${t('dexTab')}</button>
       ${p.dead ? `<button class="btn sm danger" data-i="remove">${ICON.trash}${t('remove')}</button>` : `
-        <button class="btn sm" data-i="move" aria-label="${t('move')}">${ICON.move}${t('move')}</button>
-        <button class="btn ghost sm" data-i="remove" aria-label="${t('remove')}">${ICON.trash}${t('remove')}</button>`}
+        <button class="btn sm" data-i="move" aria-label="${t('move')}">${ICON.move}${t('move')}</button>`}
     </div>`;
   if (card.hidden) { card.hidden = false; card.classList.remove('animate__fadeInUp'); void card.offsetWidth; card.classList.add('animate__animated', 'animate__fadeInUp', 'animate__faster'); }
   $('#drinkBtn').hidden = true;
@@ -693,6 +709,7 @@ async function onInfoClick(e) {
   if (!p) { deselect(); return; }
   if (a === 'card') openDexDetail(p.species, p.shiny);
   if (a === 'harvest') harvest(p);
+  if (a === 'removeYoung') removeYoung(p);
   if (a === 'move') startPlacing(id);
   if (a === 'remove') {
     const message = p.mound ? t('removeMoundQ') : p.shiny ? t('removeShinyQ', { name: plantName(p.species) }) : p.dead ? t('removeDeadQ') : t('removePlantQ');
@@ -1263,4 +1280,4 @@ function showWelcome() {
 }
 
 // handy for debugging in the console
-window.WT = { get state() { return state; }, G, save, renderAll, get board() { return board; } };
+window.WT = { get state() { return state; }, G, save, renderAll, selectPlant, get board() { return board; } };
