@@ -11,6 +11,8 @@ export const GRID = 10;               // the city is a GRID x GRID board of 1x1x
 export const ML_PER_COIN = 100;       // every 100 ml = 1 water coin
 export const DRINK_FACTOR = 0.5;      // beverages (not water) count half
 export const DEFAULT_GOAL = 2000;     // default daily goal in ml
+export const SIP_ID = 'sip';          // the built-in "one sip" button in the drink sheet (no bottle needed)
+export const SIP_ML = 50;
 export const SPROUT_EVERY_ML = 500;   // a new natural sprout every 500 ml (effective)
 export const SHINY_CHANCE = 1 / 10;   // one independent roll per natural newcomer
 export const LEAF_EVERY_ML = 100;     // one more leaf every 100 ml (effective)

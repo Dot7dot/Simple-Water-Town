@@ -3,7 +3,7 @@ import {
   GRID, TERRAIN, OLD_TOWN_TERRAIN, OLD_TOWN_TERRAIN_2, OLD_FOREST_TERRAIN, OLD_FOREST_TERRAIN_2, OLD_SEA_TERRAIN, LEGACY_TERRAIN, LAND_LEVELS,
   HOUSE_CELLS, HARVEST_COINS, HARVEST_BIG, SHINY_HARVEST, DECOR_MAP, ML_PER_COIN, DRINK_FACTOR, DEFAULT_GOAL, SPROUT_EVERY_ML, LEAF_EVERY_ML,
   PERFECT_MIN, PERFECT_MAX, DIE_AFTER_DRY_DAYS, DAILY_WATER_LIMIT, LIMIT_WARN_MARGIN, HOURLY_WATER_LIMIT, ROT_EVERY_ML, SEED_PRICE, TIERS, TIER_ORDER,
-  PLANTS, PLANT_MAP, BUILDINGS, BUILDING_MAP, BOTTLE_PRESETS, SHINY_CHANCE,
+  PLANTS, PLANT_MAP, BUILDINGS, BUILDING_MAP, BOTTLE_PRESETS, SHINY_CHANCE, SIP_ID, SIP_ML,
   REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL,
 } from './data.js';
 
@@ -663,7 +663,8 @@ export function plantSeed(state, spot, now, rnd = Math.random) {
 /* ----------------------------------------------------------- drinking */
 export function drink(state, bottleId, type, now, rnd = Math.random) {
   state = rootOf(state);
-  const bottle = state.bottles.find((b) => b.id === bottleId);
+  // the built-in sip works without any bottle
+  const bottle = bottleId === SIP_ID ? { id: SIP_ID, name: '', capacity: SIP_ML, icon: 'cup' } : state.bottles.find((b) => b.id === bottleId);
   if (!bottle) return null;
   const today = dayKey(now);
   const amount = bottle.capacity;
@@ -680,7 +681,7 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   const bonus = 0;
   const log = {
     id: nid(state, 'l'), ts: now, day: today, bottleId, bottleName: bottle.name, icon: bottle.icon, color: bottle.color,
-    amount, type, eff, coins, ...(capped ? { capped } : {}),
+    amount, type, eff, coins, ...(capped ? { capped } : {}), ...(bottleId === SIP_ID ? { sip: true } : {}),
   };
   state.logs.push(log);
   state.coins = round1(state.coins + coins);

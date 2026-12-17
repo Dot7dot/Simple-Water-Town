@@ -461,3 +461,31 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 30px; }
 .harvest-btn svg { width: 18px; height: 18px; }
 .info-actions { flex-wrap: wrap; }
 .info-actions .harvest-btn { flex-basis: 100%; }
+
+/* ------------------------------------------------------------ one sip */
+.sip-btn { display: flex; align-items: center; justify-content: center; gap: 8px; height: 54px; margin: 2px 0 6px; font-size: 16px; font-weight: 800; color: var(--accent, #009087); }
+.sip-btn svg { width: 22px; height: 22px; }
+.sip-btn small { font-size: 13px; font-weight: 700; color: var(--ink-soft); }
+.or-bottle { display: flex; align-items: center; gap: 10px; margin: 6px 0 12px; font-size: 12px; color: var(--ink-soft); }
+.or-bottle::before, .or-bottle::after { content: ''; flex: 1; height: 2px; border-radius: 1px; box-shadow: var(--inset-sm); }
+
+/* ------------------------------------------------------------ beginner's tutorial */
+.tut { position: fixed; inset: 0; z-index: 90; pointer-events: none; opacity: 0; transition: opacity .25s; }
+.tut.show { opacity: 1; }
+.tut:not(.show) * { pointer-events: none !important; }
+.tut-hole { position: fixed; border-radius: 16px; box-shadow: 0 0 0 200vmax rgba(24, 24, 24, .55); transition: left .25s, top .25s, width .25s, height .25s; }
+.tut-ring { position: fixed; border-radius: 16px; border: 3px solid #fff; animation: tutPulse 1.4s ease-in-out infinite; transition: left .25s, top .25s, width .25s, height .25s; }
+@keyframes tutPulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, .7); } 50% { box-shadow: 0 0 0 10px rgba(255, 255, 255, 0); } }
+.tut-block, .tut-cap { position: fixed; pointer-events: auto; }
+.tut-bubble { position: fixed; left: 16px; right: 16px; max-width: 420px; margin: 0 auto; pointer-events: auto; background: var(--bg); border-radius: 18px; padding: 14px 16px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .25); }
+.tut-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
+.tut-count { font-size: 12px; font-weight: 800; color: var(--accent, #009087); letter-spacing: 1px; }
+.tut-skip { border: 0; background: none; font: inherit; font-size: 13px; color: var(--ink-soft); padding: 4px 2px; cursor: pointer; }
+.tut-title { font-size: 18px; font-weight: 800; margin-bottom: 4px; }
+.tut-text { margin: 0 0 10px; font-size: 15px; line-height: 1.6; color: #333; }
+.tut-hint { font-size: 14px; font-weight: 700; color: var(--accent, #009087); margin-bottom: 8px; }
+.tut-next { display: block; margin: 0 0 8px auto; min-width: 96px; }
+.tut-dots { display: flex; justify-content: center; gap: 5px; }
+.tut-dots i { width: 6px; height: 6px; border-radius: 3px; background: #d0d0d0; transition: width .2s; }
+.tut-dots i.done { background: #9cc9c5; }
+.tut-dots i.on { width: 16px; background: var(--accent, #009087); }
