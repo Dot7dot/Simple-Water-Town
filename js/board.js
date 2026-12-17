@@ -7,8 +7,9 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { GRID, PLANT_MAP, PLANT_ICONS, LAND_LEVELS, HOUSE_CELLS, DOOR_CELL, characterOf } from './data.js';
 import { buildIndex, terrainAt, plantStage, plantStatus, landCells, nextLandCells, realmOf, isHouse, decorShown } from './game.js';
-import { buildHouse, HOUSE, DOOR_IN, DOOR_OUT } from './house.js';
-import { PLANT_ART, plantPose, drawDetail, drawShine } from './plantArt.js';
+import { buildHouse, HOUSE, DOOR_IN } from './house.js';
+import { PLANT_ART, plantPose } from './plantArt.js';
+import { createDeco, updateDeco, disposeDeco, houseSafeTurn } from './paperDeco.js';
 
 const BG = '#e8e8e8';
 const INK = '#2b2b2b';
@@ -205,6 +206,33 @@ const CHAR_FOOT = 0.045;    // empty card below the feet, as a share of the heig
 const HOP_STEP = 0.26;      // distance of one hop
 const HOP_MS = 520;         // one slow hop
 const ACT_MS = 105;         // one frame of the animation
+// The gardener keeps out of the house: it stands at least STAND_R from the middle (house radius
+// with decorations + half its paper's width) and hops around the house, never through it.
+const STAND_R = 1.06;
+const ROUTE_R = 1.1;
+const DOOR_STEP = new THREE.Vector3(0, HOUSE.base, STAND_R); // the first stop out of the door
+// shortest distance from the house's middle to the ground path a -> b
+function pathGap(a, b) {
+  const dx = b.x - a.x; const dz = b.z - a.z; const L = dx * dx + dz * dz;
+  const t = L ? Math.max(0, Math.min(1, -(a.x * dx + a.z * dz) / L)) : 0;
+  return Math.hypot(a.x + dx * t, a.z + dz * t);
+}
+// the stops on the way from a to b: straight if that clears the house, else around it along a circle
+function routeAround(a, b) {
+  if (pathGap(a, b) >= STAND_R - 0.01) return [b.clone()];
+  const a0 = Math.atan2(a.x, a.z);
+  let da = Math.atan2(b.x, b.z) - a0;
+  while (da > Math.PI) da -= 2 * Math.PI;
+  while (da < -Math.PI) da += 2 * Math.PI;
+  const n = Math.max(1, Math.ceil(Math.abs(da) / 0.4));
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const ang = a0 + (da * i) / n;
+    pts.push(new THREE.Vector3(Math.sin(ang) * ROUTE_R, a.y + ((b.y - a.y) * i) / n, Math.cos(ang) * ROUTE_R));
+  }
+  pts.push(b.clone());
+  return pts;
+}
 const sheets = new Map();
 function charSheet(def) {
   if (!sheets.has(def.id)) {
@@ -286,6 +314,7 @@ export class Board {
     scene.add(ground);
     this.tiles = new THREE.Group(); scene.add(this.tiles);
     this.plants = new THREE.Group(); scene.add(this.plants);
+    this.decos = new THREE.Group(); scene.add(this.decos); // sparkles, bubbles, marks… (not tappable)
     this.ghostGroup = new THREE.Group(); scene.add(this.ghostGroup);
     // outlines (selection, free spots, the spot being tried, next land) lie on the tiles, under the plants
     this.marks = new THREE.Group(); scene.add(this.marks);
@@ -635,6 +664,7 @@ export class Board {
   }
 
   buildPlants() {
+    for (const e of this.entries) { disposeDeco(e.deco, this.decos); e.deco = null; }
     for (const e of this.entries) e.obj.traverse((o) => { if (o.material) { if (o.customDepthMaterial) o.customDepthMaterial.dispose(); o.material.dispose(); } });
     this.plants.clear();
     this.entries = [];
@@ -650,6 +680,7 @@ export class Board {
   buildGhost() {
     for (const o of this.ghostGroup.children) o.traverse((m) => m.material?.dispose());
     this.ghostGroup.clear();
+    if (this.ghostEntry) disposeDeco(this.ghostEntry.deco, this.decos);
     this.ghostEntry = null;
     if (this.state && this.entries.length) {
       // the plant being moved fades where it stands
@@ -832,17 +863,30 @@ export class Board {
       const iconH = e.iconH * k;
       const paperH = iconH * PAPER_SCALE;
       const m = e.obj;
-      m.rotation.y = this.theta;               // always face the viewer, like a paper stand-up
-      m.rotation.x = -Math.max(0, 0.95 - this.phi) * 0.8; // seen from above, the papers lean back so they stay readable
-      m.rotation.z = pose ? -pose.angle : 0;
       const sx = pose ? 1 - pose.stretch * 0.58 : 1; const st = pose ? 1 + pose.stretch : 1;
+      // always face the viewer like a paper stand-up (seen from above, lean back to stay readable),
+      // but never so that the paper cuts into the house
+      const [yaw, lean] = houseSafeTurn(HOUSE.clear, e.base.x, e.base.z, this.theta, Math.max(0, 0.95 - this.phi) * 0.8,
+        0.43 * paperH * sx, paperH * st * sy);
+      m.rotation.y = yaw;
+      m.rotation.x = -lean;
+      m.rotation.z = pose ? -pose.angle : 0;
       m.scale.set(paperH * sx, paperH * st * sy, 1);
-      const right = new THREE.Vector3(Math.cos(this.theta), 0, -Math.sin(this.theta));
+      const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
       const lift = pose ? -pose.dy * e.k * e.unit : 0;
       m.position.copy(e.base).addScaledVector(right, pose ? pose.dx * e.k * e.unit : 0);
       m.position.y += lift - PAPER_FOOT * paperH * st * sy;
       e.h = iconH * st * sy + lift;
       e.lift = lift;
+      // the paper's extras, in the paper's own plane so the scene hides them where it should
+      const up = new THREE.Vector3(-Math.sin(lean) * Math.sin(yaw), Math.cos(lean), -Math.sin(lean) * Math.cos(yaw));
+      const mid = m.position.clone().addScaledVector(up, paperH * st * sy * (PAPER_FOOT + ICON_BOX / PAPER / 2));
+      if (!e.deco) e.deco = createDeco(this.decos);
+      updateDeco(e.deco, {
+        art, pose, mid, base: e.base, yaw, lean, unit: e.unit, k: e.k, size: e.size, stage: e.stage,
+        dead: p.dead, shiny: p.shiny, alpha: e === this.ghostEntry ? 0.6 : 1,
+        detail: !!pose && this.anchor(e).s >= 30,
+      });
     }
   }
 
@@ -860,36 +904,9 @@ export class Board {
     const x = this.ctx;
     x.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     x.clearRect(0, 0, this.w, this.h);
-    const st = this.state;
-    const lw = Math.max(1.5, this.w / 260);
     x.lineCap = 'round'; x.lineJoin = 'round';
-    // the plant art's small moves (ripples, bubbles, pollen…), shiny sparkles, bloom and fruit marks
-    const list = this.ghostEntry ? [...this.entries, this.ghostEntry] : this.entries;
-    for (const e of list) {
-      if (e.kind !== 'paper') continue;
-      const a = this.anchor(e);
-      const art = PLANT_ART[e.p.species];
-      x.save();
-      x.translate(a.x, a.y); x.scale(a.s, a.s);
-      if (e === this.ghostEntry) x.globalAlpha = 0.6;
-      if (e.pose && art && a.s >= 30) { x.save(); drawDetail(x, art, e.pose, e.p.shiny ? art.dark : '#48585f'); x.restore(); }
-      if (e.p.shiny && art) { x.save(); drawShine(x, e.pose?.phase || 0, art.dark); x.restore(); }
-      x.restore();
-      if (e.p.dead) {
-        x.save(); x.strokeStyle = SOFT; x.lineWidth = lw * 1.2;
-        const r = a.s * e.k * 0.4;
-        x.beginPath(); x.moveTo(a.x - r, a.y + r); x.lineTo(a.x + r, a.y - r); x.stroke(); x.restore();
-        continue;
-      }
-      const bx = a.x + a.s * e.k * 0.48; const by = a.y - a.s * e.k * 0.48; const u = a.u;
-      x.save(); x.strokeStyle = ACCENT; x.fillStyle = ACCENT; x.lineWidth = Math.max(1, u * 0.025);
-      if (e.stage === 'bloom') {
-        for (let i = 0; i < 5; i++) { const g = (i / 5) * Math.PI * 2; x.beginPath(); x.arc(bx + Math.cos(g) * u * 0.04, by + Math.sin(g) * u * 0.04, u * 0.028, 0, Math.PI * 2); x.stroke(); }
-      } else if (e.stage === 'fruit') {
-        for (const [dx, dy] of [[-0.035, 0.01], [0.035, 0.02], [0, -0.035]]) { x.beginPath(); x.arc(bx + dx * u, by + dy * u, u * 0.028, 0, Math.PI * 2); x.fill(); }
-      }
-      x.restore();
-    }
+    // (the plants' sparkles, small moves and marks are 3D pieces now, see paperDeco.js;
+    //  this flat layer only holds things that belong on top: badges, labels, rain, speech)
     // humus: a small tap badge on each; the first one also gets a "tap to clear" tag beside it
     let tagged = null;
     for (const e of this.entries) {
@@ -1041,8 +1058,8 @@ export class Board {
     const c = this.char; if (!c) return;
     c.pos.copy(DOOR_IN); c.hops = []; c.act = null; c.frame = 0; this.bubble = null;
     const now = performance.now();
-    if (this.reducedMotion.matches) { c.pos.copy(this.pickSpot() || DOOR_OUT); c.next = Infinity; this.resting = false; return; }
-    this.planHops(DOOR_OUT, now + delay, HOP_MS * 1.3);
+    if (this.reducedMotion.matches) { c.pos.copy(this.pickSpot() || DOOR_STEP); c.next = Infinity; this.resting = false; return; }
+    this.planHops(DOOR_STEP, now + delay, HOP_MS * 1.3, true); // straight out of the door
     const spot = this.pickSpot();
     if (spot) this.planHops(spot, null);
     this.resting = false;
@@ -1057,25 +1074,33 @@ export class Board {
       const [gx, gz] = centroid(triVerts(x, z));
       const p = this.world(gx, gz, this.topOf(x, z));
       const d = Math.hypot(p.x, p.z);
-      if (d > 2.6) continue;
+      if (d > 2.6 || d < STAND_R) continue;
       spots.push({ p, w: 1 / (0.6 + d) });
     }
-    spots.push({ p: DOOR_OUT.clone(), w: 0.5 });
+    // the doorstep, unless a plant grows right in front of the door
+    if (!this.idx.pAt.get(`${DOOR_CELL[0]},${DOOR_CELL[1]}`)) spots.push({ p: DOOR_STEP.clone(), w: 0.5 });
     const total = spots.reduce((s, q) => s + q.w, 0);
     let r = Math.random() * total;
     for (const q of spots) { r -= q.w; if (r <= 0) return q.p; }
     return spots[spots.length - 1].p;
   }
 
-  // hop from where the last planned hop ends to `to`, in short slow hops
-  planHops(to, start, dur = HOP_MS) {
+  // hop from where the last planned hop ends to `to`, in short slow hops, around the house
+  // (straight = the way out of the door, the only path allowed so close to it)
+  planHops(to, start, dur = HOP_MS, straight = false) {
     const c = this.char;
-    const from = c.hops.length ? c.hops[c.hops.length - 1].to.clone() : c.pos.clone();
-    const d = Math.hypot(to.x - from.x, to.z - from.z);
-    const n = Math.max(1, Math.ceil(d / HOP_STEP));
-    for (let i = 0; i < n; i++) {
-      const a = from.clone().lerp(to, i / n); const b = from.clone().lerp(to, (i + 1) / n);
-      c.hops.push({ from: a, to: b, start: i === 0 && start != null ? start : null, dur });
+    let from = c.hops.length ? c.hops[c.hops.length - 1].to.clone() : c.pos.clone();
+    let first = true;
+    for (const stop of straight ? [to.clone()] : routeAround(from, to)) {
+      const d = Math.hypot(stop.x - from.x, stop.z - from.z);
+      if (d < 0.06) { from = stop; continue; } // too short for a hop of its own
+      const n = Math.max(1, Math.ceil(d / HOP_STEP));
+      for (let i = 0; i < n; i++) {
+        const a = from.clone().lerp(stop, i / n); const b = from.clone().lerp(stop, (i + 1) / n);
+        c.hops.push({ from: a, to: b, start: first && start != null ? start : null, dur });
+        first = false;
+      }
+      from = stop;
     }
   }
 
@@ -1119,9 +1144,12 @@ export class Board {
     const col = c.frame % 4; const row = Math.floor(c.frame / 4);
     c.sheet.tex.offset.set(col / 4, 1 - (row + 1) / 4);
     const h = CHAR_H * c.squash;
-    m.rotation.y = this.theta;
-    m.rotation.x = -Math.max(0, 0.95 - this.phi) * 0.8;
-    m.scale.set(CHAR_H * (frameW / frameH) * c.face * (2 - c.squash), h, 1);
+    const w = CHAR_H * (frameW / frameH) * (2 - c.squash);
+    // face the viewer, but turn away just enough never to cut into the house (e.g. in the doorway)
+    const [yaw, lean] = houseSafeTurn(HOUSE.clear, c.pos.x, c.pos.z, this.theta, Math.max(0, 0.95 - this.phi) * 0.8, 0.42 * w, h + c.lift);
+    m.rotation.y = yaw;
+    m.rotation.x = -lean;
+    m.scale.set(w * c.face, h, 1);
     m.position.copy(c.pos);
     m.position.y += c.lift - CHAR_FOOT * h;
   }

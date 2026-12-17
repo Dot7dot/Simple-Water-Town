@@ -1,7 +1,7 @@
 // Offline cache for Simple Water Town. Bump VERSION when files change.
 // Water Town lives on the same github.io domain, so this worker only ever touches caches named "swt-…".
 const PREFIX = 'swt-';
-const VERSION = `${PREFIX}v15`;
+const VERSION = `${PREFIX}v16`;
 const PLANTS = [
   '_sprout', 'duckweed', 'waterlily', 'lotus', 'fern', 'reed', 'mushroom', 'willow', 'clover', 'dandelion', 'pine', 'berry',
   'tulip', 'sunflower', 'sakura', 'cactus', 'barrel', 'aloe', 'succulent', 'palm', 'giantlily', 'hyacinth', 'treefern',
@@ -15,7 +15,7 @@ const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css', './vendor/animate.min.css',
   './js/main.js', './js/app.js', './js/board.js', './js/loader.js', './js/data.js', './js/realmdata.js', './js/i18n.js',
   './js/game.js', './js/ui.js', './js/icons.js', './js/plantArt.js', './vendor/three.module.min.js',
-  './js/house.js', './js/characters.js', './js/tutorial.js', './assets/characters/lax.png', './assets/characters/rust.png', './assets/characters/ginger.png',
+  './js/house.js', './js/characters.js', './js/tutorial.js', './js/paperDeco.js', './assets/characters/lax.png', './assets/characters/rust.png', './assets/characters/ginger.png',
   './icons/icon.svg', './icons/icon-thirsty.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
   ...PLANTS.map((p) => `./assets/plants/${p}.png`),
 ];

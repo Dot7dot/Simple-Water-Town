@@ -12,6 +12,7 @@ const WIN_A = 0.95; const WIN_Y = 0.78;    // the windows: angle from the door, 
 
 export const HOUSE = {
   r: R, base: BASE, doorW: DOOR_W, doorH: DOOR_H,
+  clear: R + 0.15, // nothing may stand closer than this to the middle: wall, decorations, doorstep
   top: BASE + WALL + 0.025 + DOME * DOME_Y + 0.12,
 };
 
