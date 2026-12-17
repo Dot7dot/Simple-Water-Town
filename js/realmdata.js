@@ -22,7 +22,8 @@ export const OLD_FOREST_TERRAIN = [
   'GGGWGGGGWG',
 ];
 
-export const FOREST_TERRAIN = [
+// the 5x5 versions of the maps (before the hexagon land)
+export const OLD_FOREST_TERRAIN_2 = [
   'GGGSSSGGGG',
   'GGGSSSGGWG',
   'GGSSGGGGWG',
@@ -34,8 +35,7 @@ export const FOREST_TERRAIN = [
   'GGWWGSSWWG',
   'GGGWGGGGWG',
 ];
-
-export const SEA_TERRAIN = [
+export const OLD_SEA_TERRAIN = [
   'SSSGGGSSSS',
   'SSGGGGGSSS',
   'SSGGWGGSSS',
@@ -48,34 +48,62 @@ export const SEA_TERRAIN = [
   'SSSSSGGGSS',
 ];
 
+// Rust's rainforest: a cenote river behind the house, a little limestone plaza in the south-east.
+export const FOREST_TERRAIN = [
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGWGGG',
+  'GGGGWWWGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGS',
+  'GGGGGGGGSG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+];
+
+// Ginger G's sea: a deep trench right in front of the door, a sandy seabed to the west.
+export const SEA_TERRAIN = [
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGSSGGGGGG',
+  'GSSSGGGGGG',
+  'GSSGGGGGGG',
+  'GGGGGWWSGG',
+  'GGGGGGWGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+];
+
 export const REALMS = [
   {
     id: 'town', emoji: '🏘️',
-    name: { zh: '喝水小鎮', en: 'Water Town' },
-    short: { zh: '小鎮', en: 'Town' },
-    desc: { zh: '一切開始的地方。', en: 'Where it all began.' },
+    name: { zh: '雷克斯的花園', en: 'Lax’s Garden' },
+    short: { zh: '雷克斯', en: 'Lax' },
+    desc: { zh: '一切開始的地方：小溪、草地和一小片沙漠。', en: 'Where it all began: a stream, meadows and a little desert.' },
   },
   {
     id: 'forest', emoji: '🌴',
-    name: { zh: '熱帶雨林', en: 'Rainforest' },
-    short: { zh: '雨林', en: 'Forest' },
+    name: { zh: '鏽的花園', en: 'Rust’s Garden' },
+    short: { zh: '鏽', en: 'Rust' },
     desc: {
-      zh: '沿著雨林河道尋找王蓮和可可樹，替神木木棉留一片空地。',
-      en: 'Follow the river to find giant lilies and cacao trees. Leave a clearing for the sacred ceiba.',
+      zh: '鏽住在熱帶雨林裡。沿著河道尋找王蓮和可可樹，替神木木棉留一片空地。',
+      en: 'Rust lives in the rainforest. Follow the river to find giant lilies and cacao trees. Leave a clearing for the sacred ceiba.',
     },
     terrain: FOREST_TERRAIN,
-    starter: { plants: [['hyacinth', 5, 4], ['treefern', 5, 5]] },
+    starter: { plants: [['hyacinth', 5, 3], ['monstera', 3, 5]] },
   },
   {
     id: 'sea', emoji: '🌊',
-    name: { zh: '海底亞特蘭提斯', en: 'Sunken Atlantis' },
-    short: { zh: '海底', en: 'Sea' },
+    name: { zh: '薑薑G的花園', en: 'Ginger G’s Garden' },
+    short: { zh: '薑薑G', en: 'Ginger G' },
     desc: {
-      zh: '潛入沉睡的亞特蘭提斯，尋找礁岩上的珊瑚、沙地上的海草和海溝裡的發光海百合。',
-      en: 'Dive into Atlantis to find coral on the reef, seagrass in the sand and glowing sea lilies in the trenches.',
+      zh: '薑薑G住在沉睡的亞特蘭提斯海底。尋找礁岩上的珊瑚、沙地上的海草和海溝裡的發光海百合。',
+      en: 'Ginger G lives in sunken Atlantis. Find coral on the reef, seagrass in the sand and glowing sea lilies in the trench.',
     },
     terrain: SEA_TERRAIN,
-    starter: { plants: [['crinoid', 5, 4], ['seagrass', 5, 5]] },
+    starter: { plants: [['crinoid', 5, 6], ['seagrass', 3, 4]] },
   },
 ];
 export const REALM_MAP = Object.fromEntries(REALMS.map((r) => [r.id, r]));

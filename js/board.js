@@ -5,8 +5,9 @@
 // and down in turn, so a cell shares an edge with its left, right and one vertical neighbour.
 // Same interface as before (sync, select, showSpots, setGhost, rain, sparkle, puff, capture…).
 import * as THREE from '../vendor/three.module.min.js';
-import { GRID, PLANT_MAP, PLANT_ICONS, LAND_LEVELS } from './data.js';
-import { buildIndex, terrainAt, plantStage, plantStatus, landRect, nextLandCells, realmOf } from './game.js';
+import { GRID, PLANT_MAP, PLANT_ICONS, LAND_LEVELS, HOUSE_CELLS, DOOR_CELL, characterOf } from './data.js';
+import { buildIndex, terrainAt, plantStage, plantStatus, landCells, nextLandCells, realmOf, isHouse, decorShown } from './game.js';
+import { buildHouse, HOUSE, DOOR_IN, DOOR_OUT } from './house.js';
 import { PLANT_ART, plantPose, drawDetail, drawShine } from './plantArt.js';
 
 const BG = '#e8e8e8';
@@ -33,6 +34,10 @@ const UNIT = 0.95;              // world size of one "tile unit" for the plant a
 const DEF_PHI = 0.86;           // default tilt (angle from straight down)
 const PHI_MIN = 0.08; const PHI_MAX = 1.36;
 const ZOOM_MIN = 0.6; const ZOOM_MAX = 3.5;
+
+// the middle of every map: the point the six house triangles share
+const HOUSE_CENTER = [3, 5 * ROW];
+const HOUSE_TILE = '#f3f3f3';
 
 const isUp = (x, z) => ((x + z) % 2 + 2) % 2 === 0;
 // the three corners of cell (x, z) on the ground, as [worldX, worldZ]
@@ -193,6 +198,33 @@ const moundGeo = new THREE.SphereGeometry(0.2, 24, 12, 0, Math.PI * 2, 0, Math.P
 const lumpGeo = new THREE.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2);
 const tileGeoCache = new Map();
 
+/* -------------------------------------------------------------- gardeners */
+// A gardener is a paper cut-out too, animated from a 4x4 sheet of frames (frame 0 = resting pose).
+const CHAR_H = 1.05;        // paper height in world units (a bit taller than the plants; fits the door)
+const CHAR_FOOT = 0.045;    // empty card below the feet, as a share of the height
+const HOP_STEP = 0.26;      // distance of one hop
+const HOP_MS = 520;         // one slow hop
+const ACT_MS = 105;         // one frame of the animation
+const sheets = new Map();
+function charSheet(def) {
+  if (!sheets.has(def.id)) {
+    const entry = { tex: null, alpha: null };
+    const tex = new THREE.TextureLoader().load(def.sheet, (t) => {
+      const img = t.image; const c = document.createElement('canvas');
+      c.width = img.width; c.height = img.height;
+      const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+      entry.alpha = { data: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height };
+      entry.ready = true;
+    });
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.repeat.set(0.25, 0.25);
+    tex.anisotropy = 4;
+    entry.tex = tex;
+    sheets.set(def.id, entry);
+  }
+  return sheets.get(def.id);
+}
+
 function roundRect(x, c, y, w, h, r) {
   x.beginPath();
   if (x.roundRect) x.roundRect(c, y, w, h, r);
@@ -258,6 +290,11 @@ export class Board {
     // outlines (selection, free spots, the spot being tried, next land) lie on the tiles, under the plants
     this.marks = new THREE.Group(); scene.add(this.marks);
     this.selMark = null;
+    // the house in the middle and its gardener
+    this.houseGroup = new THREE.Group(); scene.add(this.houseGroup);
+    this.char = null;
+    this.bubble = null;
+    this.floats = [];
     this.entries = [];
     this.raycaster = new THREE.Raycaster();
     this.offset = [0, 0];
@@ -284,10 +321,11 @@ export class Board {
     this.layout();
   }
 
-  viewRect() {
-    if (!this.state) return [0, 0, GRID - 1, GRID - 1];
+  // the cells the view is fitted to: the land plus the next expansion
+  viewCells() {
+    if (!this.state) return LAND_LEVELS[LAND_LEVELS.length - 1].cells;
     const lvl = Math.min(this.state.landLevel + 1, LAND_LEVELS.length - 1);
-    return LAND_LEVELS[lvl].rect;
+    return LAND_LEVELS[lvl].cells;
   }
 
   // grid ground point -> world point (the board is centred on the origin)
@@ -295,13 +333,17 @@ export class Board {
 
   // fit the whole (next) land into the free area between the HUD and the drink button
   layout() {
-    const [x0, z0, x1, z1] = this.fitRect || this.viewRect();
+    const cells = this.fitCells || this.viewCells();
+    this.viewSet = new Set(this.viewCells().map(([x, z]) => `${x},${z}`));
     let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
-    for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (const [a, b] of triVerts(x, z)) {
+    for (const [x, z] of cells) for (const [a, b] of triVerts(x, z)) {
       minX = Math.min(minX, a); maxX = Math.max(maxX, a); minZ = Math.min(minZ, b); maxZ = Math.max(maxZ, b);
     }
-    // the board stays centred on the (next) land; a photo only aims the camera at the open part
-    if (!this.fitRect) { this.offset = [(minX + maxX) / 2, (minZ + maxZ) / 2]; this.half = [(maxX - minX) / 2, (maxZ - minZ) / 2]; }
+    // the board is always centred on the house (the middle of every map)
+    if (!this.fitCells) {
+      this.offset = HOUSE_CENTER.slice();
+      this.half = [Math.max(maxX - HOUSE_CENTER[0], HOUSE_CENTER[0] - minX), Math.max(maxZ - HOUSE_CENTER[1], HOUSE_CENTER[1] - minZ)];
+    }
     const fc = new THREE.Vector3((minX + maxX) / 2 - this.offset[0], 0, (minZ + maxZ) / 2 - this.offset[1]);
     this.fitCenter = fc;
     const ins = this.insets();
@@ -315,6 +357,7 @@ export class Board {
     const hx = (maxX - minX) / 2; const hz = (maxZ - minZ) / 2;
     const corners = [];
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const y of [0, 0.4]) corners.push(new THREE.Vector3(fc.x + sx * hx, y, fc.z + sz * hz));
+    corners.push(new THREE.Vector3(0, HOUSE.top, 0)); // the top of the house roof
     const fits = (dist) => {
       this.placeCamera(dist, 0, DEF_PHI, fc);
       for (const c of corners) {
@@ -474,9 +517,13 @@ export class Board {
       .filter(({ p, status }) => p.dead || status.warn);
     this.realm = realmOf(state);
     this.locked = nextLandCells(state);
-    this.key = `${this.realm}|${landRect(state).join(',')}|${this.locked.length}`;
-    if (prevKey && prevKey.split('|')[0] !== this.realm) { this.theta = 0; this.phi = DEF_PHI; this.zoom = 1; this.target.set(0, 0, 0); } // a new realm starts fitted
+    this.key = `${this.realm}|${state.landLevel}|${this.locked.length}`;
+    const newRealm = !prevKey || prevKey.split('|')[0] !== this.realm;
+    if (prevKey && newRealm) { this.theta = 0; this.phi = DEF_PHI; this.zoom = 1; this.target.set(0, 0, 0); } // a new realm starts fitted
     if (prevKey !== this.key) { this.layout(); this.buildTiles(); }
+    const houseKey = `${this.realm}|${decorShown(state).join(',')}`;
+    if (houseKey !== this.houseKey) { this.houseKey = houseKey; this.buildHouseMesh(); }
+    if (newRealm) this.setCharacter(characterOf(this.realm));
     this.buildPlants();
     if (this.selected && !state.plants.some((p) => p.id === this.selected)) this.selected = null;
     this.buildMarks();
@@ -513,17 +560,15 @@ export class Board {
     this.tiles.clear();
     const st = this.state;
     const tone = TONES[this.realm] || TONES.town;
-    const [x0, z0, x1, z1] = landRect(st);
-    for (let x = x0; x <= x1; x++) {
-      for (let z = z0; z <= z1; z++) {
-        const t = terrainAt(st, x, z);
-        const water = t === 'W';
-        const mesh = new THREE.Mesh(this.tileGeo(x, z, water), new THREE.MeshLambertMaterial({ color: tone[t] || tone.G }));
-        mesh.position.set(-this.offset[0], 0, -this.offset[1]);
-        mesh.castShadow = !water; mesh.receiveShadow = true;
-        mesh.userData.cell = { x, z };
-        this.tiles.add(mesh);
-      }
+    for (const [x, z] of landCells(st)) {
+      const house = isHouse(x, z);
+      const t = house ? 'G' : terrainAt(st, x, z);
+      const water = t === 'W';
+      const mesh = new THREE.Mesh(this.tileGeo(x, z, water), new THREE.MeshLambertMaterial({ color: house ? HOUSE_TILE : tone[t] || tone.G }));
+      mesh.position.set(-this.offset[0], 0, -this.offset[1]);
+      mesh.castShadow = !water; mesh.receiveShadow = true;
+      mesh.userData.cell = { x, z };
+      this.tiles.add(mesh);
     }
   }
 
@@ -686,8 +731,17 @@ export class Board {
     const ndc = new THREE.Vector2((px / this.w) * 2 - 1, -(py / this.h) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
     if (!this.spots) {
-      const hit = this.raycaster.intersectObjects(this.plants.children, true)
-        .find((h) => h.object.userData.pid && (!h.object.material.map || h.uv && this.opaqueAt(h.object.material.map, h.uv)));
+      // the nearest thing under the finger: the gardener, the house or a plant (papers only where they are drawn)
+      const targets = [...this.plants.children, this.houseGroup];
+      if (this.char?.mesh.visible) targets.push(this.char.mesh);
+      const hit = this.raycaster.intersectObjects(targets, true).find((h) => {
+        const o = h.object;
+        if (o.userData.character) return h.uv && this.charOpaqueAt(h.uv);
+        if (o.userData.house) return true;
+        return o.userData.pid && (!o.material.map || h.uv && this.opaqueAt(o.material.map, h.uv));
+      });
+      if (hit?.object.userData.character) { this.onTap?.({ kind: 'character' }); return; }
+      if (hit?.object.userData.house) { this.onTap?.({ kind: 'house' }); return; }
       if (hit) { this.onTap?.({ kind: 'plant', id: hit.object.userData.pid }); return; }
     }
     // the ground under the finger (tile tops)
@@ -695,15 +749,14 @@ export class Board {
     if (!this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -LAND_TOP * 0.7), pt)) { this.onTap?.({ kind: 'none' }); return; }
     const gx = pt.x + this.offset[0]; const gz = pt.z + this.offset[1];
     const cell = cellAtGround(gx, gz);
-    const [vx0, vz0, vx1, vz1] = this.viewRect();
-    if (!cell || cell.x < vx0 || cell.x > vx1 || cell.z < vz0 || cell.z > vz1) { this.onTap?.({ kind: 'none' }); return; }
+    if (!cell || !this.viewSet?.has(`${cell.x},${cell.z}`)) { this.onTap?.({ kind: 'none' }); return; }
     const { x, z } = cell;
+    if (isHouse(x, z) && !this.spots) { this.onTap?.({ kind: 'house' }); return; }
     // fractional square-cell coordinates, for choosing where a 2x2 plant goes
     const fx = 2 * gx - 0.5; const fz = gz / ROW; // a cell's middle is at x + 0.5
     const res = { kind: 'tile', cell: { x, z }, point: { x: Math.max(x, Math.min(x + 0.999, fx)) - H, z: fz - H } };
     if (this.spots) res.mark = this.spots.some((s) => s.x === x && s.z === z);
-    const [ux0, uz0, ux1, uz1] = landRect(this.state);
-    if (x < ux0 || x > ux1 || z < uz0 || z > uz1) res.locked = true;
+    if (!LAND_LEVELS[this.state.landLevel].set.has(`${x},${z}`)) res.locked = true;
     const p = this.idx.pAt.get(`${x},${z}`);
     if (p && !this.spots) { res.kind = 'plant'; res.id = p.id; }
     this.onTap?.(res);
@@ -734,6 +787,7 @@ export class Board {
       this.drops.push({ start: now, x: Math.random() * this.w, y: -20 - Math.random() * this.h * 0.6, vy: 0.9 + Math.random() * 0.5, len: 10 + Math.random() * 10, round: Math.random() < 0.3 });
     }
     this.bounceAt = now + 500;
+    if (this.char && !this.char.hops.length && this.char.act == null) this.char.act = now + 350;
     for (const e of this.entries) {
       if (e.p.dead) continue;
       this.ripples.push({ e, r0: 0.12, r1: 0.34 * e.size, t: now + 350 + Math.random() * 450, dur: 700 });
@@ -754,6 +808,8 @@ export class Board {
   /* ------------------------------------------------------------- animation */
   // pose every plant for time t; returns nothing, moves the meshes
   animate(t, still) {
+    if (!this.capturing) this.updateChar(performance.now(), still);
+    this.poseChar();
     const list = this.ghostEntry ? [...this.entries, this.ghostEntry] : this.entries;
     for (const e of list) {
       const p = e.p;
@@ -872,7 +928,9 @@ export class Board {
       x.restore();
     }
     this.drawPuffs(x, t);
+    this.drawFloats(x, performance.now());
     if (!still) this.drawRain(x, t);
+    this.drawBubble(x, performance.now());
   }
 
   // roughly how many pixels one tile unit is at the centre of the view
@@ -939,7 +997,7 @@ export class Board {
     const idleMotion = !still && (this.selected || this.warnings.length ||
       this.hasHumus || (this.hasDancers && this.state.plantMotion !== false));
     const rest = !idleMotion && !this.pops.size && !this.drops.length && !this.ripples.length &&
-      !this.puffs.length && t >= this.bounceAt + 600;
+      !this.puffs.length && !this.floats.length && !this.charBusy(performance.now()) && t >= this.bounceAt + 600;
     if (rest && this.resting) return;
     // Keep gestures responsive, but don't repaint an idle garden at 120 Hz.
     if (!this.pointers.size && !this.drops.length && t - this.lastPaint < 32) return;
@@ -950,21 +1008,245 @@ export class Board {
     this.render(still ? 0 : t, still);
   }
 
+  /* ------------------------------------------------------------- the house */
+  buildHouseMesh() {
+    for (const o of this.houseGroup.children) o.traverse((m) => { if (m.isMesh) { m.geometry.dispose(); m.material.dispose(); } });
+    this.houseGroup.clear();
+    this.houseGroup.add(buildHouse(decorShown(this.state)));
+    this.resting = false;
+  }
+
+  /* ------------------------------------------------------------- the gardener */
+  setCharacter(def) {
+    if (this.char) { this.scene.remove(this.char.mesh); this.char.mesh.material.dispose(); this.char.mesh.customDepthMaterial.dispose(); }
+    this.char = null; this.bubble = null;
+    if (!def) return;
+    const sheet = charSheet(def);
+    const mat = new THREE.MeshBasicMaterial({ map: sheet.tex, alphaTest: 0.5, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(paperGeo, mat);
+    mesh.rotation.order = 'YXZ';
+    mesh.castShadow = true;
+    mesh.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map: sheet.tex, alphaTest: 0.5 });
+    mesh.userData.character = true;
+    this.scene.add(mesh);
+    this.char = { def, sheet, mesh, pos: DOOR_IN.clone(), frame: 0, hops: [], act: null, next: Infinity, face: 1, lift: 0, squash: 1 };
+    this.enter();
+  }
+
+  // the gardener hops slowly out of the door, then off to a free spot nearby
+  enter(delay = 700) {
+    const c = this.char; if (!c) return;
+    c.pos.copy(DOOR_IN); c.hops = []; c.act = null; c.frame = 0; this.bubble = null;
+    const now = performance.now();
+    if (this.reducedMotion.matches) { c.pos.copy(this.pickSpot() || DOOR_OUT); c.next = Infinity; this.resting = false; return; }
+    this.planHops(DOOR_OUT, now + delay, HOP_MS * 1.3);
+    const spot = this.pickSpot();
+    if (spot) this.planHops(spot, null);
+    this.resting = false;
+  }
+
+  // free land near the house where the gardener can stand (no plant, no water)
+  pickSpot() {
+    if (!this.state) return null;
+    const spots = [];
+    for (const [x, z] of landCells(this.state)) {
+      if (isHouse(x, z) || terrainAt(this.state, x, z) === 'W' || this.idx.pAt.get(`${x},${z}`)) continue;
+      const [gx, gz] = centroid(triVerts(x, z));
+      const p = this.world(gx, gz, this.topOf(x, z));
+      const d = Math.hypot(p.x, p.z);
+      if (d > 2.6) continue;
+      spots.push({ p, w: 1 / (0.6 + d) });
+    }
+    spots.push({ p: DOOR_OUT.clone(), w: 0.5 });
+    const total = spots.reduce((s, q) => s + q.w, 0);
+    let r = Math.random() * total;
+    for (const q of spots) { r -= q.w; if (r <= 0) return q.p; }
+    return spots[spots.length - 1].p;
+  }
+
+  // hop from where the last planned hop ends to `to`, in short slow hops
+  planHops(to, start, dur = HOP_MS) {
+    const c = this.char;
+    const from = c.hops.length ? c.hops[c.hops.length - 1].to.clone() : c.pos.clone();
+    const d = Math.hypot(to.x - from.x, to.z - from.z);
+    const n = Math.max(1, Math.ceil(d / HOP_STEP));
+    for (let i = 0; i < n; i++) {
+      const a = from.clone().lerp(to, i / n); const b = from.clone().lerp(to, (i + 1) / n);
+      c.hops.push({ from: a, to: b, start: i === 0 && start != null ? start : null, dur });
+    }
+  }
+
+  updateChar(t, still) {
+    const c = this.char; if (!c) return;
+    c.lift = 0; c.squash = 1;
+    if (c.hops.length) {
+      const h = c.hops[0];
+      if (h.start == null) h.start = t + 90;
+      if (t >= h.start) {
+        const u = Math.min(1, (t - h.start) / h.dur);
+        c.pos.copy(h.from).lerp(h.to, u);
+        c.lift = Math.sin(Math.PI * u) * 0.12;
+        c.squash = u < 0.12 ? 1 - (0.12 - u) * 0.8 : u > 0.88 ? 1 - (u - 0.88) * 0.8 : 1 + Math.sin(Math.PI * u) * 0.04;
+        // face the way it hops
+        const a = this.screen(h.from); const b = this.screen(h.to);
+        if (Math.abs(b[0] - a[0]) > 0.5) c.face = b[0] < a[0] ? -1 : 1;
+        if (u >= 1) { c.hops.shift(); if (!c.hops.length) c.next = t + 4000 + Math.random() * 7000; }
+      }
+      c.frame = 0;
+      return;
+    }
+    if (c.act != null) {
+      if (t < c.act) { c.frame = 0; return; }
+      const f = Math.floor((t - c.act) / ACT_MS);
+      if (f >= 16) { c.act = null; c.frame = 0; c.next = t + 5000 + Math.random() * 7000; } else c.frame = f;
+      return;
+    }
+    c.frame = 0;
+    if (!still && t >= c.next) {
+      if (Math.random() < 0.5) c.act = t;
+      else { const s = this.pickSpot(); if (s) this.planHops(s, t); else c.act = t; }
+    }
+  }
+
+  poseChar() {
+    const c = this.char; if (!c) return;
+    const m = c.mesh;
+    m.visible = !!c.sheet.ready;
+    const { frameW, frameH } = c.def;
+    const col = c.frame % 4; const row = Math.floor(c.frame / 4);
+    c.sheet.tex.offset.set(col / 4, 1 - (row + 1) / 4);
+    const h = CHAR_H * c.squash;
+    m.rotation.y = this.theta;
+    m.rotation.x = -Math.max(0, 0.95 - this.phi) * 0.8;
+    m.scale.set(CHAR_H * (frameW / frameH) * c.face * (2 - c.squash), h, 1);
+    m.position.copy(c.pos);
+    m.position.y += c.lift - CHAR_FOOT * h;
+  }
+
+  // anything still moving? (keeps the board painting)
+  charBusy(t) {
+    const c = this.char;
+    return !!(this.bubble || this.floats.length || (c && (c.hops.length || c.act != null || t >= c.next)));
+  }
+
+  // was a tap on the gardener's paper, not on the empty part of its frame?
+  charOpaqueAt(uv) {
+    const c = this.char; const a = c?.sheet.alpha; if (!a) return true;
+    const o = c.sheet.tex.offset;
+    const ix = Math.min(a.w - 1, Math.max(0, Math.floor((o.x + uv.x * 0.25) * a.w)));
+    const iy = Math.min(a.h - 1, Math.max(0, Math.floor((1 - (o.y + uv.y * 0.25)) * a.h)));
+    for (const [dx, dy] of [[0, 0], [10, 0], [-10, 0], [0, 10], [0, -10]]) {
+      const x = Math.min(a.w - 1, Math.max(0, ix + dx)); const y = Math.min(a.h - 1, Math.max(0, iy + dy));
+      if (a.data[(y * a.w + x) * 4 + 3] > 40) return true;
+    }
+    return false;
+  }
+
+  // the gardener says something in a comic speech bubble (and does its little routine)
+  say(text) {
+    const c = this.char; if (!c || !text) return;
+    const now = performance.now();
+    this.bubble = { text, t: now, ms: 2600 + [...text].length * 90 };
+    if (!c.hops.length && c.act == null && !this.reducedMotion.matches) c.act = now;
+    this.resting = false;
+  }
+
+  // screen position of the top of the gardener's head
+  charHeadXY() {
+    const c = this.char; if (!c) return null;
+    const p = c.pos.clone(); p.y += c.lift + CHAR_H * 0.93;
+    return this.screen(p);
+  }
+  charXY() {
+    const c = this.char; if (!c) return null;
+    const p = c.pos.clone(); p.y += CHAR_H * 0.5;
+    return this.screen(p);
+  }
+
+  drawBubble(x, t) {
+    const b = this.bubble; const c = this.char;
+    if (!b || !c) return;
+    const age = t - b.t;
+    if (age > b.ms) { this.bubble = null; return; }
+    const [hx, hy] = this.charHeadXY();
+    const fs = Math.round(Math.max(13, Math.min(16, this.w / 26)));
+    x.save();
+    x.font = `800 ${fs}px Nunito, "PingFang TC", "Noto Sans TC", sans-serif`;
+    // wrap: by words when there are spaces, otherwise by characters
+    const maxW = Math.min(230, this.w * 0.62);
+    const tokens = /\s/.test(b.text) ? b.text.split(/(\s+)/) : [...b.text];
+    const lines = []; let line = '';
+    for (const tk of tokens) {
+      const next = line + tk;
+      if (line && x.measureText(next.trimEnd()).width > maxW) { lines.push(line.trim()); line = tk.trimStart(); } else line = next;
+    }
+    if (line.trim()) lines.push(line.trim());
+    const lh = fs * 1.35; const padX = fs * 0.85; const padY = fs * 0.6;
+    const bw = Math.max(...lines.map((l) => x.measureText(l).width)) + padX * 2;
+    const bh = lines.length * lh + padY * 2;
+    const tail = 16;
+    const bx = Math.max(8, Math.min(this.w - bw - 8, hx - bw * 0.35));
+    const by = Math.max((this.area?.top ?? 8) - 2, hy - bh - tail);
+    const pop = age < 180 ? 0.75 + 0.25 * Math.sin((age / 180) * Math.PI / 2) : 1;
+    const fade = Math.min(1, (b.ms - age) / 250);
+    x.globalAlpha = fade;
+    x.translate(hx, by + bh); x.scale(pop, pop); x.translate(-hx, -(by + bh));
+    // the tail points at the head
+    const tx = Math.max(bx + 14, Math.min(bx + bw - 14, hx));
+    x.lineJoin = 'round'; x.lineWidth = 2.5; x.strokeStyle = INK; x.fillStyle = '#ffffff';
+    // a soft offset shadow, comic style
+    x.save(); x.translate(3, 3); x.fillStyle = 'rgba(0,0,0,0.12)'; roundRect(x, bx, by, bw, bh, 14); x.fill(); x.restore();
+    x.beginPath();
+    x.moveTo(tx - 9, by + bh - 1); x.lineTo(hx, Math.max(by + bh + 4, hy - 4)); x.lineTo(tx + 7, by + bh - 1);
+    x.closePath(); x.fill(); x.stroke();
+    roundRect(x, bx, by, bw, bh, 14); x.fill(); x.stroke();
+    // cover the seam between the bubble and its tail
+    x.beginPath(); x.moveTo(tx - 7.5, by + bh - 1.5); x.lineTo(tx + 5.5, by + bh - 1.5); x.lineWidth = 3.2; x.strokeStyle = '#ffffff'; x.stroke();
+    x.fillStyle = INK; x.textBaseline = 'middle';
+    lines.forEach((l, i) => x.fillText(l, bx + padX, by + padY + lh * (i + 0.5)));
+    x.restore();
+  }
+
+  // a little "+N" that floats up where a plant was harvested
+  floatText(cx, cz, text) {
+    const [gx, gz] = centroid(triVerts(cx, cz));
+    this.floats.push({ at: this.world(gx, gz, this.topOf(cx, cz) + 0.3), t: performance.now(), text });
+    this.resting = false;
+  }
+  drawFloats(x, t) {
+    for (let i = this.floats.length - 1; i >= 0; i--) {
+      const f = this.floats[i];
+      const e = (t - f.t) / 1300;
+      if (e >= 1) { this.floats.splice(i, 1); continue; }
+      const [sx, sy] = this.screen(f.at);
+      const fs = Math.round(Math.max(16, Math.min(22, this.w / 20)));
+      x.save();
+      x.globalAlpha = e < 0.7 ? 1 : 1 - (e - 0.7) / 0.3;
+      x.font = `900 ${fs}px Nunito, sans-serif`; x.textAlign = 'center'; x.textBaseline = 'middle';
+      const y = sy - e * 46;
+      x.lineWidth = 5; x.strokeStyle = '#ffffff'; x.lineJoin = 'round'; x.strokeText(f.text, sx, y);
+      x.fillStyle = INK; x.fillText(f.text, sx, y);
+      x.restore();
+    }
+  }
+
   // A PNG of the land from the fitted view (no selection, no warnings, no ghost), for the camera
   capture() {
     const saved = { theta: this.theta, phi: this.phi, zoom: this.zoom, target: this.target.clone(), insets: this.insets };
     this.theta = 0; this.phi = DEF_PHI; this.zoom = 1; this.target.set(0, 0, 0);
     this.insets = () => ({ top: 24, bottom: 24 }); // the whole picture, centred on the open land
-    this.fitRect = landRect(this.state);
+    this.fitCells = landCells(this.state);
     this.layout();
     this.target.copy(this.fitCenter);
     this.applyView();
     this.ghostGroup.visible = false; this.marks.visible = false;
+    this.capturing = true;
     this.animate(0, true);
+    this.capturing = false;
     this.renderer.render(this.scene, this.camera);
     const url = this.canvas.toDataURL('image/png');
     this.ghostGroup.visible = true; this.marks.visible = true;
-    Object.assign(this, { theta: saved.theta, phi: saved.phi, zoom: saved.zoom, insets: saved.insets, fitRect: null });
+    Object.assign(this, { theta: saved.theta, phi: saved.phi, zoom: saved.zoom, insets: saved.insets, fitCells: null });
     this.target.copy(saved.target);
     this.layout();
     this.render(performance.now(), this.reducedMotion.matches);

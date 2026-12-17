@@ -40,4 +40,18 @@ export const ICON = {
   mound: line('<path d="M3 17h18"/><path d="M6 17c1-5 3.5-7 6-7s5 2 6 7"/>'),
   flip: line('<path d="M20 11a8 8 0 0 0-14.5-4.6L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.6L20 16"/><path d="M20 20v-4h-4"/>'),
   dropLine: line('<path d="M12 3C9 7.5 5.5 11 5.5 15a6.5 6.5 0 0 0 13 0C18.5 11 15 7.5 12 3z"/>'),
+  coin: line('<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5c-1.6 2.3-3 3.9-3 5.5a3 3 0 0 0 6 0c0-1.6-1.4-3.2-3-5.5z"/>'),
+  shop: line('<path d="M4 9h16l-1.2 10.2a1 1 0 0 1-1 .8H6.2a1 1 0 0 1-1-.8z"/><path d="M8.5 9V7a3.5 3.5 0 0 1 7 0v2"/>'),
+  harvest: line('<path d="M5 20c1-6 4-9.5 9.5-11"/><path d="M14.5 9c.5-3 2.5-5 5.5-5-.2 3.2-2.3 5.3-5.5 5z"/><path d="M9 14c-2.6-.2-4.4-1.8-5-4.5 2.7.1 4.4 1.7 5 4.5z"/>'),
+  house: line('<path d="M7 20V11a5 5 0 0 1 10 0v9"/><path d="M5 20h14"/><path d="M10.5 20v-4.5a1.5 1.5 0 0 1 3 0V20"/>'),
+  chat: line('<path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-8l-4 3v-3H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/>'),
+};
+
+// Line drawings of the house decorations for the shop.
+export const DECOR_ICON = {
+  ivy: line('<path d="M6 21V9a6 6 0 0 1 12 0v12"/><path d="M8 20c1-3 0-5 1.5-8"/><path d="M8.6 17.5c-1.4-.2-2-1-2-2.2 1.3 0 2 .8 2 2.2zM9.4 13.5c1.3-.6 2.4-.2 2.8.9-1.2.6-2.3.3-2.8-.9z"/>', 44),
+  windowbox: line('<path d="M6 21V9a6 6 0 0 1 12 0v12"/><rect x="10.5" y="7" width="3" height="6" rx="1.5"/><path d="M8.5 15.5h7l-.6 2.5H9.1z"/><circle cx="10" cy="14" r="1"/><circle cx="12" cy="13.6" r="1"/><circle cx="14" cy="14" r="1"/>', 44),
+  moss: line('<path d="M6 21V11h12v10"/><path d="M5 11a7 7 0 0 1 14 0z"/><path d="M8 7.5c.6-1 1.6-1 2 0M12 5.5c.6-1 1.6-1 2 0M15 8c.6-1 1.6-1 2 0"/>', 44),
+  gloryarch: line('<path d="M6 21V9a6 6 0 0 1 12 0v12"/><path d="M9.5 21v-6a2.5 2.5 0 0 1 5 0v6"/><path d="M8 21v-6.5a4 4 0 0 1 8 0V21"/><circle cx="8.3" cy="12.5" r="1.2"/><circle cx="12" cy="10.4" r="1.2"/><circle cx="15.7" cy="12.5" r="1.2"/>', 44),
+  wisteria: line('<path d="M6 21V10a6 6 0 0 1 12 0v11"/><path d="M4.5 10h15"/><path d="M7 10.5l.8 4 .8-4M11.2 10.5l.8 5 .8-5M15.4 10.5l.8 4 .8-4"/>', 44),
 };
