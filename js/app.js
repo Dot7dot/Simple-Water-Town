@@ -2,14 +2,17 @@
 import {
   GRID, TIERS, PLANTS, PLANT_MAP, SHINY_CHANCE, BOTTLE_PRESETS, BOTTLE_ICONS,
   habitatText, REALMS, REALM_MAP, REALM_ORDER, REALM_TIPS, SPROUT_EVERY_ML, PERFECT_MIN, PERFECT_MAX,
-  DECOR, DECOR_MAP, characterOf,
+  DECOR, DECOR_MAP, characterOf, SIP_ID, SIP_ML,
 } from './data.js';
+import { createTutorial } from './tutorial.js';
 import * as G from './game.js';
 import { t, L, setLang, getLang, fmtTime, fmtDay } from './i18n.js';
 import { Board, preloadIcons, iconURL } from './board.js';
 import { PLANT_ART } from './plantArt.js';
 import { bottleSVG, ICON, DECOR_ICON } from './icons.js';
 import { $, $$, esc, openSheet, openModal, closeAll, confirmBox, toast, confetti, haptic } from './ui.js';
+let tut = null; // the running beginner's tutorial, if any
+const tutEmit = (evt) => tut?.emit(evt);
 import { showLoader, hideLoader } from './loader.js';
 
 /* ================================================================ store */
@@ -356,9 +359,8 @@ function dayNews(r) {
 /* ================================================================ drinking */
 function openDrink() {
   if (mode === 'place') exitPlace();
-  if (!state.bottles.length) { openNoBottle(); return; }
   let type = lastType;
-  let bid = state.bottles.some((b) => b.id === state.lastBottleId) ? state.lastBottleId : state.bottles[0].id;
+  let bid = state.bottles.some((b) => b.id === state.lastBottleId) ? state.lastBottleId : state.bottles[0]?.id;
   const sheet = openSheet(`
     <div class="sheet-head"><h2>${t('chooseBottle')}</h2>
       <button class="btn ghost sm" data-act="manage">${ICON.edit}${t('manageBottles')}</button></div>
@@ -367,7 +369,9 @@ function openDrink() {
       <button data-v="drink">${bottleSVG('cup', null, 22)}${t('typeDrink')}</button>
     </div>
     <p class="note" id="halfNote">${t('drinkHalf')}</p>
+    <button class="btn block sip-btn" id="sipBtn"></button>
     <p class="limit-note" id="limitNote" hidden></p>
+    <div class="or-bottle">${t('orBottle')}</div>
     <div class="bottle-grid" id="bottleGrid"></div>
     <button class="btn primary block big" id="gulpBtn"></button>`);
   let managing = false;
@@ -381,6 +385,8 @@ function openDrink() {
         <span class="bn">${esc(b.name)}</span><span class="bc">${b.capacity} ml</span>
       </button>`).join('') + `<button class="bottle-card add" data-act="add">${ICON.plus}<span class="bn">${t('addBottle')}</span></button>`;
     const b = state.bottles.find((x) => x.id === bid);
+    $('#sipBtn', sheet.el).innerHTML = `${type === 'drink' ? bottleSVG('cup', null, 22) : ICON.dropLine}<span>${t(type === 'drink' ? 'sipDrinkBtn' : 'sipBtn')}</span><small>${SIP_ML} ml</small>`;
+    $('#gulpBtn', sheet.el).hidden = !b;
     $('#gulpBtn', sheet.el).textContent = b ? `${t('confirmDrink')} ${b.capacity} ml` : t('confirmDrink');
     // what this drink would do to the daily cap and the hourly pace
     const pv = G.limitInfo(state, now(), b ? b.capacity : 0);
@@ -403,9 +409,11 @@ function openDrink() {
     if (act === 'add') { openBottleEditor(null, (nb) => { if (nb) bid = nb.id; render(); }); return; }
     const card = e.target.closest('[data-bid]');
     if (card) { bid = card.dataset.bid; haptic(8); render(); return; }
-    if (e.target.closest('#gulpBtn')) { sheet.close(); doDrink(bid, type); }
+    if (e.target.closest('#sipBtn')) { sheet.close(); doDrink(SIP_ID, type); return; }
+    if (e.target.closest('#gulpBtn') && bid) { sheet.close(); doDrink(bid, type); }
   });
   render();
+  tutEmit('drinkOpen');
 }
 
 function doDrink(bid, type) {
@@ -415,7 +423,8 @@ function doDrink(bid, type) {
   const res = G.drink(state, bid, type, now());
   if (!res) return;
   lastType = type;
-  state.lastBottleId = bid;
+  if (bid !== SIP_ID) state.lastBottleId = bid;
+  tutEmit('drank');
   save();
   haptic(30);
   board.sync(R(), now());
@@ -472,19 +481,6 @@ function doDrink(bid, type) {
   }, 900);
 }
 
-function openNoBottle() {
-  const m = openModal(`
-    <div class="welcome-art">${bottleSVG('flask', null, 60)}${bottleSVG('sport', null, 60)}${bottleSVG('jug', null, 60)}</div>
-    <h2 style="text-align:center">${t('noBottleTitle')}</h2>
-    <p style="text-align:center">${t('noBottleText')}</p>
-    <button class="btn primary block" data-a="add">${ICON.plus}${t('addBottle')}</button>`);
-  m.el.addEventListener('click', (e) => {
-    if (!e.target.closest('[data-a]')) return;
-    m.close();
-    openBottleEditor(null, (b) => { if (b) setTimeout(openDrink, 250); });
-  });
-}
-
 function openBottleEditor(bottle, after) {
   const editing = !!bottle;
   let form = bottle ? { ...bottle } : { name: L(BOTTLE_PRESETS[0].name), capacity: 500, icon: 'flask', preset: 'small' };
@@ -506,6 +502,7 @@ function openBottleEditor(bottle, after) {
       </div>
     </div>`);
   const el = sheet.el;
+  if (!editing) tutEmit('bottleEditor');
   const render = () => {
     $('#bName', el).value = form.name;
     $('#bCap', el).value = form.capacity;
@@ -526,6 +523,7 @@ function openBottleEditor(bottle, after) {
       save();
       sheet.close();
       after && after(b);
+      if (!editing) tutEmit('bottleSaved');
     }
     if (a === 'del') {
       if (await confirmBox(t('deleteBottleQ'), { danger: true, okText: t('delete') })) {
@@ -841,7 +839,7 @@ function logItemHTML(l, deletable) {
   return `<div class="log-item">
     <span class="lt">${fmtTime(l.ts)}</span>
     ${bottleSVG(l.icon || 'flask', null, 32)}
-    <span class="lm"><b>${l.amount} ml</b><small>${esc(l.bottleName || '')} <span class="tag ${l.type}">${l.type === 'drink' ? t('beverage') : t('water')}</span></small></span>
+    <span class="lm"><b>${l.amount} ml</b><small>${esc(l.sip ? t('sipName') : l.bottleName || '')} <span class="tag ${l.type}">${l.type === 'drink' ? t('beverage') : t('water')}</span></small></span>
     ${deletable ? `<button class="del" data-del="${l.id}" aria-label="${t('delete')}">${ICON.trash}</button>` : ''}
   </div>`;
 }
@@ -1147,6 +1145,7 @@ function openSettings() {
         <button class="btn sm" data-a="weight">${t('apply')}</button></div></div>
       <div class="card flat"><h3>${t('rules')}</h3><p>${esc(shinyHint())}</p><p style="margin:0;font-size:14px">${t('about')}</p></div>
       <button class="btn ghost" data-a="bottles">${ICON.edit}${t('manageBottles')}</button>
+      <button class="btn ghost" data-a="tutorial">${ICON.chat}${t('tutAgain')}</button>
       ${DEBUG ? `<button class="btn ghost" data-a="skip">${t('debugSkip')}</button>` : ''}
       <button class="btn ghost danger" data-a="reset">${ICON.trash}${t('resetData')}</button>
     </div>`);
@@ -1176,6 +1175,7 @@ function openSettings() {
       }
     }
     if (a === 'bottles') { m.close(); setTimeout(openDrink, 230); }
+    if (a === 'tutorial') { m.close(); setTimeout(startTutorial, 300); }
     if (a === 'skip') {
       offset += 86400000;
       try { localStorage.setItem(OFFSET_KEY, String(offset)); } catch { /* ignore */ }
@@ -1269,14 +1269,84 @@ function showWelcome() {
       <div>${ICON.grid}<span>${t('welcome4')}</span></div>
     </div>
     <div class="seg" style="margin-bottom:12px"><button data-lang="zh" class="${getLang() === 'zh' ? 'on' : ''}">繁體中文</button><button data-lang="en" class="${getLang() === 'en' ? 'on' : ''}">English</button></div>
-    <button class="btn primary block" data-a="start">${t('start')}</button>`, { dismissable: false });
+    <button class="btn primary block" data-a="start">${t('tutStart')}</button>
+    <button class="btn ghost block" data-a="skip" style="margin-top:10px">${t('tutSkipAll')}</button>`, { dismissable: false });
   m.el.addEventListener('click', (e) => {
     const lb = e.target.closest('[data-lang]');
     if (lb) { changeLang(lb.dataset.lang); m.close(); setTimeout(showWelcome, 230); return; }
-    if (!e.target.closest('[data-a="start"]')) return;
-    state.welcomed = true; save(); m.close();
-    if (!state.bottles.length) setTimeout(openNoBottle, 300);
+    const a = e.target.closest('[data-a]')?.dataset.a;
+    if (!a) return;
+    state.welcomed = true;
+    if (a === 'skip') state.tutorialDone = true;
+    save(); m.close();
+    if (a === 'start') setTimeout(startTutorial, 300);
   });
+}
+
+/* ================================================================ beginner's tutorial */
+// screen rectangle around a plant on the board (for the spotlight)
+function plantRect(id) {
+  const xy = id && board.plantXY(id);
+  if (!xy) return null;
+  const c = $('#cityCanvas').getBoundingClientRect();
+  const s = Math.max(44, board.unitPx() * 0.9);
+  return { left: c.left + xy[0] - s / 2, top: c.top + xy[1] - s * 0.6, right: c.left + xy[0] + s / 2, bottom: c.top + xy[1] + s * 0.6 };
+}
+function houseRect() {
+  const xy = board.houseXY();
+  const c = $('#cityCanvas').getBoundingClientRect();
+  const s = Math.max(70, board.unitPx() * 1.6);
+  return { left: c.left + xy[0] - s * 0.75, top: c.top + xy[1] - s * 0.8, right: c.left + xy[0] + s * 0.75, bottom: c.top + xy[1] + s * 0.6 };
+}
+
+function startTutorial() {
+  if (tut?.running) return;
+  closeAll();
+  if (mode === 'place') exitPlace();
+  deselect();
+  switchTab('city');
+  board.resetView();
+  let mound = null;
+  const step = (key, extra) => ({ title: () => t(`tut${key}T`), text: () => t(`tut${key}`), ...extra });
+  const steps = [
+    step('Drink', { target: () => $('#drinkBtn'), wait: 'drinkOpen' }),
+    step('Sip', { target: () => $('#sipBtn'), wait: 'drank', retry: 0 }),
+    step('Rain', { delay: 1500 }),
+    step('Mound', {
+      target: () => plantRect(mound),
+      enter: () => {
+        // the tutorial makes sure there is a mound to watch, even after a small sip
+        const R0 = R();
+        const old = R0.plants.find((p) => p.mound && !p.dead);
+        if (old) mound = old.id;
+        else {
+          const p = G.spawnNatural(R0, now());
+          if (p) { mound = p.id; save(); board.sync(R0, now()); setTimeout(() => board.sparkle(p.id), 100); }
+        }
+      },
+    }),
+    step('Drink2', { target: () => $('#drinkBtn'), wait: 'drinkOpen' }),
+    step('Sip2', { target: () => $('#sipBtn'), wait: 'drank', retry: 4 }),
+    step('Grew', { target: () => plantRect(mound), delay: 3800 }),
+    step('Hud', { target: () => $('#hudCard') }),
+    step('Bottle', { target: () => $('#drinkBtn'), wait: 'drinkOpen' }),
+    step('AddBottle', { target: () => $('.bottle-card.add'), wait: 'bottleEditor', retry: 8 }),
+    step('BottleForm', { target: () => $('#bName')?.closest('.sheet'), wait: 'bottleSaved', retry: 8, pad: 0 }),
+    step('Gulp', { target: () => $('#gulpBtn'), retry: 12, delay: 350 }),
+    step('Diary', { target: () => $('.tab[data-tab="diary"]'), enter: () => closeAll() }),
+    step('Shop', { target: () => $('.tab[data-tab="shop"]') }),
+    step('House', { target: houseRect }),
+    step('Safe', {}),
+  ];
+  tut = createTutorial({
+    steps,
+    onEnd: (done) => {
+      state.tutorialDone = true; save();
+      tut = null;
+      if (done) { confetti(50); toast(t('tutFinished'), { icon: ICON.star, ms: 3600 }); }
+    },
+  });
+  tut.start();
 }
 
 // handy for debugging in the console

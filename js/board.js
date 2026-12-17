@@ -504,6 +504,9 @@ export class Board {
     return [sx, sy];
   }
 
+  // screen position of the middle of the little house (it always stands at the world origin)
+  houseXY() { return this.screen(new THREE.Vector3(0, HOUSE.top * 0.45, 0)); }
+
   /* ------------------------------------------------------------ state */
   sync(state, now) {
     const prevKey = this.key;

@@ -516,3 +516,15 @@ console.log('all tests passed');
   const share = theme('town').length / G.PLANTS.filter((p) => (p.realm || 'town') === 'town').length;
   assert.ok(total > 300 && themed / total > share, `themed ${themed}/${total} vs share ${share.toFixed(2)}`);
 }
+
+/* ---------------------------------------------------- one sip (no bottle needed) */
+{
+  const s = G.createInitialState(now);
+  assert.equal(s.bottles.length, 0);
+  const r = G.drink(s, 'sip', 'water', now);
+  assert.ok(r, 'a sip works without any bottle');
+  assert.equal(r.log.amount, 50); assert.equal(r.log.sip, true); assert.equal(r.log.eff, 50);
+  const d = G.drink(s, 'sip', 'drink', now + 1000);
+  assert.equal(d.log.eff, 25, 'a sip of a beverage counts half');
+  assert.equal(G.drink(s, 'nope', 'water', now), null, 'unknown bottles still fail');
+}
