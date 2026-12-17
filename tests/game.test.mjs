@@ -262,7 +262,7 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   for (let i = 0; i < 5; i++) { t4 += 2 * H; G.drink(s4, w4.id, 'water', t4); }
   for (let i = 0; i < 1; i++) { t4 += 2 * H; G.drink(s4, w7.id, 'water', t4); } // 5,700 ml
   t4 += 2 * H; const part = G.drink(s4, w7.id, 'water', t4);                      // 6,400 ml
-  assert.equal(part.capped, 400); assert.equal(part.log.eff, 300); assert.equal(part.coins, 3); assert.equal(part.noGrowth, false);
+  assert.equal(part.capped, 400); assert.equal(part.log.eff, 300); assert.equal(part.coins, 0); assert.equal(part.noGrowth, false);
   // the next day everything is back to normal
   const nd = G.drink(s4, w4.id, 'water', t4 + 24 * H);
   assert.equal(nd.capped, 0); assert.equal(nd.log.eff, 1000); assert.equal(nd.noGrowth, false);
@@ -422,10 +422,17 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
 /* ---------------------------------------------------- harvest */
 {
   const s = G.createInitialState(now);
+  assert.equal(s.coins, 0, 'a new game starts without coins');
+  const w = G.addBottle(s, { name: 'B', capacity: 1000, icon: 'jug' });
+  const dr = G.drink(s, w.id, 'water', now);
+  assert.equal(dr.coins, 0); assert.equal(s.coins, 0, 'drinking earns no coins, only harvesting does');
   const clover = s.plants.find((p) => p.species === 'clover');
   const coins = s.coins;
-  assert.equal(G.harvestValue(clover), 1, 'a sprout gives one coin');
-  clover.wateredDays = 3; assert.equal(G.harvestValue(clover), 4, 'a mature plant gives more');
+  assert.equal(G.canHarvest(clover), false, 'a sprout cannot be harvested');
+  assert.equal(G.harvestValue(clover), 0); assert.equal(G.harvestPlant(s, clover.id), null);
+  clover.wateredDays = 1; assert.equal(G.canHarvest(clover), false, 'nor a seedling');
+  clover.wateredDays = 3; assert.equal(G.canHarvest(clover), true); assert.equal(G.harvestValue(clover), 4, 'a grown plant can');
+  clover.perfectDays = 4; assert.equal(G.harvestValue(clover), 4, 'clover never blooms: still 4');
   clover.shiny = true; assert.equal(G.harvestValue(clover), 20, 'shiny plants give five times as much');
   const r = G.harvestPlant(s, clover.id);
   assert.equal(r.coins, 20); assert.equal(s.coins, coins + 20);
@@ -440,7 +447,7 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   s.landLevel = MAX; G.updateRealms(s, now);
   const F = G.realmView(s, 'forest');
   const before = s.coins;
-  const fp = F.plants[0];
+  const fp = F.plants[0]; fp.wateredDays = 3;
   assert.ok(G.harvestPlant(F, fp.id).coins > 0); assert.ok(s.coins > before);
   assert.ok(!F.plants.includes(fp));
 }

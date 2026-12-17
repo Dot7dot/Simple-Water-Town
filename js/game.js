@@ -106,7 +106,7 @@ export function createInitialState(now, lang = 'zh') {
     startDay: today,
     lang,
     goal: DEFAULT_GOAL,
-    coins: 20,
+    coins: 0, // water coins only come from harvesting grown plants
     terrain: TERRAIN.slice(),
     landLevel: 0,
     remindHours: 3,
@@ -674,9 +674,9 @@ export function drink(state, bottleId, type, now, rnd = Math.random) {
   const underCap = Math.max(0, Math.min(amount, DAILY_WATER_LIMIT - volBefore));
   const capped = amount - underCap;
   const eff = underCap * factor;
-  let coins = eff / ML_PER_COIN;
-  const bonus = allBuildings(state).some((b) => BUILDING_MAP[b.def].bonus) ? 0.1 : 0;
-  coins = round1(coins * (1 + bonus));
+  // drinking grows the garden but earns no coins: coins only come from harvesting grown plants
+  const coins = 0;
+  const bonus = 0;
   const log = {
     id: nid(state, 'l'), ts: now, day: today, bottleId, bottleName: bottle.name, icon: bottle.icon, color: bottle.color,
     amount, type, eff, coins, ...(capped ? { capped } : {}),
@@ -913,9 +913,14 @@ export function processDays(state, now) {
 }
 
 /* ------------------------------------------------------------- harvest */
-// Coins for harvesting a grown plant (not a mound, not withered or humus); shiny plants give five times as much.
+// Only grown plants (mature, blooming or fruiting) can be harvested; sprouts and seedlings cannot.
+export const HARVEST_STAGES = ['mature', 'bloom', 'fruit'];
+export function canHarvest(p) {
+  return !!p && !p.mound && !p.dead && !p.rotten && !p.stored && HARVEST_STAGES.includes(plantStage(p));
+}
+// Coins for harvesting a grown plant; shiny plants give five times as much.
 export function harvestValue(p) {
-  if (!p || p.mound || p.dead || p.rotten || p.stored) return 0;
+  if (!canHarvest(p)) return 0;
   const stage = plantStage(p);
   const base = HARVEST_COINS[stage] || 0;
   return base * (PLANT_MAP[p.species].size === 2 ? HARVEST_BIG : 1) * (p.shiny ? SHINY_HARVEST : 1);
