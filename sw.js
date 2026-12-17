@@ -1,12 +1,15 @@
 // Offline cache for Simple Water Town. Bump VERSION when files change.
 // Water Town lives on the same github.io domain, so this worker only ever touches caches named "swt-…".
 const PREFIX = 'swt-';
-const VERSION = `${PREFIX}v13`;
+const VERSION = `${PREFIX}v14`;
 const PLANTS = [
   '_sprout', 'duckweed', 'waterlily', 'lotus', 'fern', 'reed', 'mushroom', 'willow', 'clover', 'dandelion', 'pine', 'berry',
   'tulip', 'sunflower', 'sakura', 'cactus', 'barrel', 'aloe', 'succulent', 'palm', 'giantlily', 'hyacinth', 'treefern',
   'banana', 'monstera', 'bromeliad', 'agave', 'crinoid', 'kelp', 'seafan', 'staghorn', 'seagrass',
   'iris', 'apple', 'oak', 'heliconia', 'maize', 'cacao', 'ceiba', 'tubeworm', 'braincoral', 'anemone', 'sponge', 'clam', 'tablecoral',
+  'pitaya', 'silversword', 'ohia', 'flametree', 'chili', 'papyrus',
+  'tabacum', 'rustica', 'alata', 'sylvestris', 'attenuata', 'vanilla',
+  'ginger', 'turmeric', 'gingerlily', 'torchginger', 'soulgrass', 'resurrection', 'ghostpipe',
 ];
 const ASSETS = [
   './', './index.html', './manifest.webmanifest', './css/app.css', './vendor/animate.min.css',

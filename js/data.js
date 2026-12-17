@@ -252,6 +252,25 @@ const TOWN_PLANTS = [
   { id: 'palm', habitat: ['oasis'], tiers: ['good', 'lush'], size: 1, bloom: false, fruit: true,
     name: { zh: '椰棗樹', en: 'Date Palm' },
     desc: { zh: '沙漠綠洲的代表：一定要長在靠近水的沙地上。', en: 'The oasis tree: it must grow on sand right next to water.' } },
+  // --- Lax's own plants: hot lands and volcanoes (theme: they turn up more often in his garden) ---
+  { id: 'chili', theme: true, habitat: ['grass'], tiers: ['low', 'good'], size: 1, bloom: true, fruit: true,
+    name: { zh: '辣椒', en: 'Chili Pepper' },
+    desc: { zh: '喜歡炎熱的天氣，會結出紅通通的辣椒。雷克斯堅持它不該夾進麵包裡。', en: 'Loves hot weather and grows bright red peppers. Lax insists they do not belong in bread.' } },
+  { id: 'ohia', theme: true, habitat: ['grass'], tiers: ['low', 'good'], size: 1, bloom: true, fruit: false,
+    name: { zh: '鐵心木', en: 'ʻŌhiʻa Lehua' },
+    desc: { zh: '火山的熔岩冷卻後，最先長出來的樹之一，會開出紅色的絨球花。雷克斯說它是火山的第一位房客。', en: 'One of the first trees to grow on cooled lava, with red pompom flowers. Lax calls it the volcano’s first tenant.' } },
+  { id: 'flametree', theme: true, habitat: ['grass'], tiers: ['good', 'lush'], size: 2, bloom: true, fruit: false,
+    name: { zh: '鳳凰木', en: 'Flame Tree' },
+    desc: { zh: '熱帶的 2×2 大樹，樹冠像一把撐開的傘，盛開時一片火紅。雷克斯最喜歡在樹下躲太陽。', en: 'A 2×2 tropical giant with an umbrella-shaped crown that turns flame red in bloom. Lax’s favourite spot for hiding from the sun.' } },
+  { id: 'pitaya', theme: true, habitat: ['dry'], tiers: ['dry', 'low'], size: 1, bloom: true, fruit: true,
+    name: { zh: '火龍果', en: 'Dragon Fruit' },
+    desc: { zh: '攀爬在乾燥土地上的仙人掌。花只在夜裡開一晚，之後結出長滿「火焰」鱗片的果實。', en: 'A climbing cactus of dry land. Its flower opens for a single night, and then comes a fruit covered in flame-like scales.' } },
+  { id: 'silversword', theme: true, habitat: ['sand'], tiers: ['dry', 'low'], size: 1, bloom: true, fruit: false,
+    name: { zh: '銀劍草', en: 'Silversword' },
+    desc: { zh: '只長在夏威夷火山上的銀色劍葉球，一生只抽一次高高的花穗。', en: 'A silver ball of sword-like leaves that grows only on Hawaiian volcanoes. It sends up one tall flower spike in its whole life.' } },
+  { id: 'papyrus', theme: true, habitat: ['shore'], tiers: ['good', 'lush'], size: 1, bloom: true, fruit: false,
+    name: { zh: '紙莎草', en: 'Papyrus' },
+    desc: { zh: '古埃及人用它來造紙。長在炎熱地區的水邊，每根莖頂都像一朵綠色煙火。', en: 'The ancient Egyptians made paper from it. Grows by water in hot lands, each stem topped with a green firework.' } },
   // --- wall (flat textures, 1x1 or 1x2) ---
 ];
 

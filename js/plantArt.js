@@ -27,6 +27,12 @@ export const PLANT_ART = {
   aloe:       style('pulse',   5, .075, .000, '#2ba683', '#006087', 'dew'),
   succulent:  style('pulse',   8, .080, .015, '#da56a4', '#623cc0'),
   palm:       style('sway',   10, .038, .005, '#a4a215', '#057654', 'leaf'),
+  chili:      style('hop',     8, .100, .090, '#e8412f', '#a4202f'),
+  ohia:       style('sway',    8, .050, .010, '#e5473f', '#a3243e', 'pollen'),
+  flametree:  style('sway',    4, .040, .000, '#ef5a2a', '#a8322a', 'leaf'),
+  pitaya:     style('pulse',   4, .090, .000, '#e2457f', '#8f2f7d'),
+  silversword:style('pulse',   3, .070, .000, '#5d8fb8', '#3b4f8a', 'pollen'),
+  papyrus:    style('nod',     9, .050, .020, '#7fa51a', '#2d6e3b'),
   // Rainforest
   giantlily:  style('float',   7, .040, .050, '#16a793', '#3543ae', 'ripple'),
   hyacinth:   style('float',  10, .065, .080, '#a656da', '#4056be', 'ripple'),
@@ -39,6 +45,12 @@ export const PLANT_ART = {
   bromeliad:  style('pulse',   6, .100, .010, '#f56a34', '#b92162', 'dew'),
   agave:      style('pulse',   3, .090, .000, '#4b91d3', '#17617c'),
   monstera:   style('wave',   10, .080, .025, '#6caa22', '#00685c', 'dew'),
+  tabacum:    style('sway',    7, .060, .010, '#79a32a', '#3f6b2c', 'leaf'),
+  sylvestris: style('sway',    7, .052, .012, '#4f9e78', '#2a5f6a', 'pollen'),
+  alata:      style('nod',     9, .080, .030, '#cf6aa8', '#6b3f9f', 'pollen'),
+  vanilla:    style('wave',    8, .060, .010, '#c9a227', '#6b4a1a', 'leaf'),
+  rustica:    style('nod',     7, .070, .020, '#b59a12', '#6c6d1e', 'pollen'),
+  attenuata:  style('nod',    10, .070, .030, '#b38a2a', '#7a4a1e'),
   // Sea
   crinoid:    style('wave',   12, .090, .030, '#00aab6', '#3e48c9', 'bubble'),
   tubeworm:   style('pulse',   6, .130, .010, '#ef6550', '#b82658', 'bubble'),
@@ -51,6 +63,13 @@ export const PLANT_ART = {
   seagrass:   style('wave',    9, .060, .000, '#00a897', '#116796', 'bubble'),
   clam:       style('snap',    5, .155, .035, '#a067dc', '#3057bc', 'pearl'),
   tablecoral: style('pulse',   2, .048, .000, '#ee7052', '#aa335e', 'bubble'),
+  soulgrass:  style('wave',   11, .060, .010, '#3aa8e0', '#3446b8', 'bubble'),
+  gingerlily: style('nod',     9, .070, .030, '#3fa58a', '#26618c', 'bubble'),
+  torchginger:style('pulse',   5, .085, .000, '#e84b7a', '#a02860', 'bubble'),
+  ginger:     style('hop',     6, .100, .080, '#d9a21b', '#9a5a14', 'bubble'),
+  resurrection:style('pulse',  5, .090, .000, '#4c9f4c', '#1f6a5a', 'bubble'),
+  ghostpipe:  style('nod',     6, .060, .020, '#8a8fb8', '#4a4e86', 'bubble'),
+  turmeric:   style('wave',    7, .060, .010, '#f0a000', '#b0560c', 'bubble'),
 };
 
 const TAU = 2 * Math.PI;

@@ -490,3 +490,29 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
 }
 
 console.log('all tests passed');
+
+/* ---------------------------------------------------- each gardener's own plants */
+{
+  const theme = (realm) => G.PLANTS.filter((p) => (p.realm || 'town') === realm && p.theme).map((p) => p.id);
+  assert.deepEqual(theme('town').sort(), ['chili', 'flametree', 'ohia', 'papyrus', 'pitaya', 'silversword']);
+  assert.deepEqual(theme('forest').sort(), ['alata', 'attenuata', 'rustica', 'sylvestris', 'tabacum', 'vanilla']);
+  assert.deepEqual(theme('sea').sort(), ['ghostpipe', 'ginger', 'gingerlily', 'resurrection', 'soulgrass', 'torchginger', 'turmeric']);
+  // new gardens start with one of their gardener's plants
+  const { REALM_MAP } = await import('../js/data.js');
+  for (const r of ['forest', 'sea']) {
+    assert.ok(REALM_MAP[r].starter.plants.some(([id]) => G.PLANT_MAP[id].realm === r && G.PLANT_MAP[id].theme), r + ' starter');
+  }
+  // themed plants turn up more often than their share of the species list
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let themed = 0, total = 0;
+  for (let i = 0; i < 400; i++) {
+    const t = G.createInitialState(now);
+    t.landLevel = 5;
+    const p = G.spawnNatural(t, now, rnd);
+    if (!p) continue;
+    total++; if (G.PLANT_MAP[p.species].theme) themed++;
+  }
+  const share = theme('town').length / G.PLANTS.filter((p) => (p.realm || 'town') === 'town').length;
+  assert.ok(total > 300 && themed / total > share, `themed ${themed}/${total} vs share ${share.toFixed(2)}`);
+}
