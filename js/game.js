@@ -1,6 +1,7 @@
 // Pure game rules. No DOM, no three.js — can be tested in Node.
 import {
-  GRID, TERRAIN, OLD_TOWN_TERRAIN, OLD_FOREST_TERRAIN, LEGACY_TERRAIN, LAND_LEVELS, ML_PER_COIN, DRINK_FACTOR, DEFAULT_GOAL, SPROUT_EVERY_ML, LEAF_EVERY_ML,
+  GRID, TERRAIN, OLD_TOWN_TERRAIN, OLD_TOWN_TERRAIN_2, OLD_FOREST_TERRAIN, OLD_FOREST_TERRAIN_2, OLD_SEA_TERRAIN, LEGACY_TERRAIN, LAND_LEVELS,
+  HOUSE_CELLS, HARVEST_COINS, HARVEST_BIG, SHINY_HARVEST, DECOR_MAP, ML_PER_COIN, DRINK_FACTOR, DEFAULT_GOAL, SPROUT_EVERY_ML, LEAF_EVERY_ML,
   PERFECT_MIN, PERFECT_MAX, DIE_AFTER_DRY_DAYS, DAILY_WATER_LIMIT, LIMIT_WARN_MARGIN, HOURLY_WATER_LIMIT, ROT_EVERY_ML, SEED_PRICE, TIERS, TIER_ORDER,
   PLANTS, PLANT_MAP, BUILDINGS, BUILDING_MAP, BOTTLE_PRESETS, SHINY_CHANCE,
   REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL,
@@ -34,7 +35,7 @@ function nid(state, prefix) { return `${prefix}${state.nextId++}`; }
 // is a Proxy that reads/writes those per-realm keys from the realm and everything shared
 // (coins, logs, bottles, inventory, diary, ids...) from the save, so every rule below works
 // unchanged on any realm.
-const REALM_KEYS = new Set(['terrain', 'landLevel', 'sproutProgress', 'leafCarry', 'buildings', 'plants', 'realmId', 'eff', 'unlockedAt']);
+const REALM_KEYS = new Set(['terrain', 'landLevel', 'sproutProgress', 'leafCarry', 'buildings', 'plants', 'realmId', 'eff', 'unlockedAt', 'decor']);
 const ROOT = Symbol('root');
 export function realmView(state, id = 'town') {
   const root = rootOf(state);
@@ -66,7 +67,7 @@ function createRealm(root, id, now) {
   const today = dayKey(now);
   root.realms[id] = {
     realmId: id, terrain: def.terrain.slice(), landLevel: 0, sproutProgress: 0, leafCarry: 0, eff: 0,
-    buildings: [], plants: [], unlockedAt: now,
+    buildings: [], plants: [], unlockedAt: now, decor: { owned: [], off: [] },
   };
   const R = realmView(root, id);
   for (const [sp, x, z] of def.starter.plants) addPlant(R, sp, { x, z }, today);
@@ -89,14 +90,12 @@ export function updateRealms(state, now) {
   return opened;
 }
 
-// how far the previous realm is from opening `id` (for the locked arrow)
+// how far the previous realm is from opening `id` (for the locked arrow), in plantable tiles
 export function realmRequirement(state, id) {
   const i = REALM_ORDER.indexOf(id);
   if (i <= 0) return null;
   const prev = REALM_ORDER[i - 1];
-  const r = LAND_LEVELS[realmView(rootOf(state), prev).landLevel ?? 0].rect;
-  const need = LAND_LEVELS[REALM_UNLOCK_LEVEL].rect;
-  return { prev, size: { w: r[2] - r[0] + 1, h: r[3] - r[1] + 1 }, need: { w: need[2] - need[0] + 1, h: need[3] - need[1] + 1 } };
+  return { prev, size: LAND_LEVELS[realmView(rootOf(state), prev).landLevel ?? 0].tiles, need: LAND_LEVELS[REALM_UNLOCK_LEVEL].tiles };
 }
 
 export function createInitialState(now, lang = 'zh') {
@@ -125,9 +124,10 @@ export function createInitialState(now, lang = 'zh') {
     perfectStreak: 0,
     welcomed: false,
     nextId: 1,
+    decor: { owned: [], off: [] },
   };
-  // a tiny 2x3 plot: one small spring, a little duckweed, a fern, and room to grow
-  const starters = [['duckweed', 5, 4], ['fern', 5, 5]];
+  // a six-pointed star around the house: one small spring with duckweed, a clover, and room to grow
+  const starters = [['duckweed', 7, 4], ['clover', 3, 5]];
   for (const [sp, x, z] of starters) addPlant(state, sp, { x, z }, today);
   return state;
 }
@@ -154,16 +154,19 @@ export function migrate(state) {
     state.terrain = LEGACY_TERRAIN.slice();
     state.landLevel = LAND_LEVELS.length - 1;
   }
-  // the default maps gained a little sand inside the 5x5 plot (barrel cactus, palm, agave)
+  // the default maps were redrawn for the hexagon land around the house
   const same = (a, b) => a && a.join('') === b.join('');
-  if (same(state.terrain, OLD_TOWN_TERRAIN)) state.terrain = TERRAIN.slice();
+  if (same(state.terrain, OLD_TOWN_TERRAIN) || same(state.terrain, OLD_TOWN_TERRAIN_2)) state.terrain = TERRAIN.slice();
   state.landLevel = Math.max(0, Math.min(LAND_LEVELS.length - 1, state.landLevel || 0));
   updateLand(state);
+  state.decor = fixDecor(state.decor);
   state.realms ||= {};
+  const oldMaps = { forest: [OLD_FOREST_TERRAIN, OLD_FOREST_TERRAIN_2], sea: [OLD_SEA_TERRAIN] };
   for (const r of Object.values(state.realms)) {
     r.buildings ||= []; r.plants ||= []; r.eff ||= 0; r.leafCarry ||= 0; r.sproutProgress ||= 0;
     r.landLevel = Math.max(0, Math.min(LAND_LEVELS.length - 1, r.landLevel || 0));
-    if (r.realmId === 'forest' && same(r.terrain, OLD_FOREST_TERRAIN)) r.terrain = REALM_MAP.forest.terrain.slice();
+    r.decor = fixDecor(r.decor);
+    if ((oldMaps[r.realmId] || []).some((m) => same(r.terrain, m))) r.terrain = REALM_MAP[r.realmId].terrain.slice();
   }
   if (!REALM_ORDER.includes(state.activeRealm) || !unlockedRealms(state).includes(state.activeRealm)) state.activeRealm = 'town';
   updateRealms(state, Date.now());
@@ -171,10 +174,17 @@ export function migrate(state) {
   return state;
 }
 
-// Land now stops at 5x5: plants left outside it (from older, bigger saves) move onto free land
-// that suits them; if there is no room, they are gone.
+function fixDecor(d) {
+  const owned = (d && Array.isArray(d.owned) ? d.owned : []).filter((id) => DECOR_MAP[id]);
+  const off = (d && Array.isArray(d.off) ? d.off : []).filter((id) => owned.includes(id));
+  return { owned: [...new Set(owned)], off: [...new Set(off)] };
+}
+
+// The land was redrawn (hexagon rings around the house): plants left outside it, or standing
+// where the house is now, move onto free land that suits them; if there is no room, they are gone.
 function fitToLand(state) {
-  const outside = state.plants.filter((p) => !p.stored && !p.wall && p.x != null && !isUnlocked(state, p.x, p.z));
+  const outside = state.plants.filter((p) => !p.stored && !p.wall && p.x != null && PLANT_MAP[p.species] &&
+    footprint(p.x, p.z, PLANT_MAP[p.species].size).some(([x, z]) => !isUnlocked(state, x, z)));
   if (!outside.length) return 0;
   state.plants = state.plants.filter((p) => !outside.includes(p));
   for (const p of outside) {
@@ -235,10 +245,18 @@ export { BOTTLE_PRESETS };
 const ck = (x, z) => `${x},${z}`;
 export const inBounds = (x, z) => x >= 0 && z >= 0 && x < GRID && z < GRID;
 export const terrainAt = (state, x, z) => (state.terrain || TERRAIN)[z][x];
-export const landRect = (state) => LAND_LEVELS[state.landLevel ?? LAND_LEVELS.length - 1].rect;
+const landLevelOf = (state) => LAND_LEVELS[state.landLevel ?? LAND_LEVELS.length - 1];
+// bounding box of the open land, [x0, z0, x1, z1]
+export const landRect = (state) => landLevelOf(state).rect;
+// every open cell of the land, house included, as [x, z]
+export const landCells = (state) => landLevelOf(state).cells;
+const HOUSE_SET = new Set(HOUSE_CELLS.map(([x, z]) => ck(x, z)));
+export const isHouse = (x, z) => HOUSE_SET.has(ck(x, z));
+// open land (the house plot included)
+export const isLand = (state, x, z) => landLevelOf(state).set.has(ck(x, z));
+// open land where plants can live (not under the house)
 export function isUnlocked(state, x, z) {
-  const [x0, z0, x1, z1] = landRect(state);
-  return x >= x0 && x <= x1 && z >= z0 && z <= z1;
+  return isLand(state, x, z) && !isHouse(x, z);
 }
 
 /* ------------------------------------------------------- land expansion */
@@ -254,15 +272,13 @@ export function updateLand(state) {
   const before = state.landLevel;
   while (state.landLevel < LAND_LEVELS.length - 1 && total >= LAND_LEVELS[state.landLevel + 1].need) state.landLevel += 1;
   if (state.landLevel === before) return null;
-  const area = (r) => (r[2] - r[0] + 1) * (r[3] - r[1] + 1);
-  return { from: before, to: state.landLevel, cells: area(LAND_LEVELS[state.landLevel].rect) - area(LAND_LEVELS[before].rect) };
+  return { from: before, to: state.landLevel, cells: LAND_LEVELS[state.landLevel].tiles - LAND_LEVELS[before].tiles };
 }
 export function landProgress(state) {
   const level = state.landLevel;
   const max = LAND_LEVELS.length - 1;
   const total = landEff(state);
-  const r = LAND_LEVELS[level].rect;
-  const size = { w: r[2] - r[0] + 1, h: r[3] - r[1] + 1 };
+  const size = LAND_LEVELS[level].tiles; // plantable tiles
   if (level >= max) return { level, max, total, done: true, size, frac: 1 };
   const prev = LAND_LEVELS[level].need; const next = LAND_LEVELS[level + 1].need;
   return { level, max, total, done: false, size, prev, next, remaining: Math.max(0, next - total), frac: Math.min(1, (total - prev) / (next - prev)) };
@@ -270,10 +286,7 @@ export function landProgress(state) {
 // cells that the next expansion will open (shown as a preview in the city)
 export function nextLandCells(state) {
   if (state.landLevel >= LAND_LEVELS.length - 1) return [];
-  const [a0, b0, a1, b1] = LAND_LEVELS[state.landLevel + 1].rect;
-  const out = [];
-  for (let x = a0; x <= a1; x++) for (let z = b0; z <= b1; z++) if (!isUnlocked(state, x, z)) out.push({ x, z });
-  return out;
+  return LAND_LEVELS[state.landLevel + 1].cells.filter(([x, z]) => !isLand(state, x, z)).map(([x, z]) => ({ x, z }));
 }
 
 export function footprint(x, z, size) {
@@ -318,13 +331,14 @@ export function buildIndex(state) {
       }
     }
   }
-  return { bAt, pAt, pond, moist, wallAt, terrain: state.terrain || TERRAIN, rect: landRect(state) };
+  return { bAt, pAt, pond, moist, wallAt, terrain: state.terrain || TERRAIN, open: (x, z) => isUnlocked(state, x, z) };
 }
 
 export function cellInfo(state, x, z, idx = buildIndex(state)) {
   return {
     terrain: terrainAt(state, x, z),
     unlocked: isUnlocked(state, x, z),
+    house: isHouse(x, z),
     building: idx.bAt.get(ck(x, z)) || null,
     plant: idx.pAt.get(ck(x, z)) || null,
     pond: idx.pond.has(ck(x, z)),
@@ -338,8 +352,7 @@ export function groundTokens(idx, x, z, size = 1) {
   let water = true; let pond = true; let grass = true; let sand = true; let anyMoist = false; let allDryLand = true;
   for (const [cx, cz] of cells) {
     if (!inBounds(cx, cz)) return new Set();
-    const [x0, z0, x1, z1] = idx.rect;
-    if (cx < x0 || cx > x1 || cz < z0 || cz > z1) return new Set(); // locked land
+    if (!idx.open(cx, cz)) return new Set(); // locked land or the house
     const t = idx.terrain[cz][cx];
     const isPond = idx.pond.has(ck(cx, cz));
     const isWater = t === 'W' || isPond;
@@ -413,7 +426,7 @@ export function canPlacePlant(state, speciesId, spot, ignorePlantId = null, idx 
   }
   if (spot.wall) return false;
   for (const [x, z] of footprint(spot.x, spot.z, sp.size)) {
-    if (!inBounds(x, z)) return false;
+    if (!inBounds(x, z) || !isUnlocked(state, x, z)) return false;
     const b = idx.bAt.get(ck(x, z));
     if (b && !BUILDING_MAP[b.def].pond) return false;
     const p = idx.pAt.get(ck(x, z));
@@ -897,6 +910,50 @@ export function processDays(state, now) {
   }
   state.lastProcessed = today;
   return { closed, deaths };
+}
+
+/* ------------------------------------------------------------- harvest */
+// Coins for harvesting a grown plant (not a mound, not withered or humus); shiny plants give five times as much.
+export function harvestValue(p) {
+  if (!p || p.mound || p.dead || p.rotten || p.stored) return 0;
+  const stage = plantStage(p);
+  const base = HARVEST_COINS[stage] || 0;
+  return base * (PLANT_MAP[p.species].size === 2 ? HARVEST_BIG : 1) * (p.shiny ? SHINY_HARVEST : 1);
+}
+// The plant is picked: it leaves the garden and turns into coins (the book keeps it).
+export function harvestPlant(state, id) {
+  const p = state.plants.find((v) => v.id === id);
+  const coins = harvestValue(p);
+  if (!coins) return null;
+  state.plants = state.plants.filter((v) => v !== p);
+  const root = rootOf(state);
+  root.coins = round1((root.coins || 0) + coins);
+  root.harvested = (root.harvested || 0) + 1;
+  return { coins, plant: p };
+}
+
+/* ------------------------------------------------------------- house decorations */
+// state is a realm view: each garden's house has its own decorations
+export function decorOf(state) {
+  if (!state.decor) state.decor = { owned: [], off: [] };
+  return state.decor;
+}
+export const hasDecor = (state, id) => decorOf(state).owned.includes(id);
+export const decorShown = (state) => decorOf(state).owned.filter((id) => !decorOf(state).off.includes(id));
+export function buyDecor(state, id) {
+  const def = DECOR_MAP[id];
+  const root = rootOf(state);
+  if (!def || hasDecor(state, id) || root.coins < def.price) return false;
+  root.coins = round1(root.coins - def.price);
+  decorOf(state).owned.push(id);
+  return true;
+}
+// show or hide a decoration you own
+export function toggleDecor(state, id) {
+  const d = decorOf(state);
+  if (!d.owned.includes(id)) return false;
+  d.off = d.off.includes(id) ? d.off.filter((x) => x !== id) : [...d.off, id];
+  return true;
 }
 
 /* ------------------------------------------------------------- shop */

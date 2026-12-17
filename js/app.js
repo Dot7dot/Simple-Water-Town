@@ -2,12 +2,13 @@
 import {
   GRID, TIERS, PLANTS, PLANT_MAP, SHINY_CHANCE, BOTTLE_PRESETS, BOTTLE_ICONS,
   habitatText, REALMS, REALM_MAP, REALM_ORDER, REALM_TIPS, SPROUT_EVERY_ML, PERFECT_MIN, PERFECT_MAX,
+  DECOR, DECOR_MAP, characterOf,
 } from './data.js';
 import * as G from './game.js';
 import { t, L, setLang, getLang, fmtTime, fmtDay } from './i18n.js';
 import { Board, preloadIcons, iconURL } from './board.js';
 import { PLANT_ART } from './plantArt.js';
-import { bottleSVG, ICON } from './icons.js';
+import { bottleSVG, ICON, DECOR_ICON } from './icons.js';
 import { $, $$, esc, openSheet, openModal, closeAll, confirmBox, toast, confetti, haptic } from './ui.js';
 import { showLoader, hideLoader } from './loader.js';
 
@@ -44,6 +45,7 @@ let diaryPane = 'diary';
 let dexRealm = null;
 let dexShiny = false;
 let calMonth = null;
+let shopRealm = null;
 
 const today = () => G.dayKey(now());
 const realmId = () => (state.activeRealm && G.unlockedRealms(state).includes(state.activeRealm) ? state.activeRealm : 'town');
@@ -64,6 +66,13 @@ const REALM_ICON = { town: 'clover', forest: 'monstera', sea: 'kelp' };
 const realmImg = (id) => `<img class="ri" src="assets/plants/${REALM_ICON[id]}.png" alt="" />`;
 const TIER_ICON = { dry: 'cactus', low: '_sprout', good: 'clover', lush: 'waterlily' };
 const tierImg = (k) => `<img class="ri" src="assets/plants/${TIER_ICON[k]}.png" alt="" />`;
+const tiles = (n) => t('tilesN', { n });
+// the gardener's resting pose (frame 0 of the sheet), as a picture
+function charPic(realm, cls = '') {
+  const c = characterOf(realm);
+  if (!c) return '';
+  return `<span class="char-pic ${cls}" role="img" aria-label="${esc(L(c.name))}" style="background-image:url('${c.sheet}');aspect-ratio:${c.frameW}/${c.frameH}"></span>`;
+}
 
 /* ================================================================ start */
 export async function startApp() {
@@ -82,6 +91,7 @@ export async function startApp() {
 
   window.addEventListener('wt:ready', () => {
     board.resize();
+    board.enter(500);
     dayNews(res);
     if (!state.welcomed) showWelcome();
     else if (!maybeMorningReview()) maybeRealmIntro();
@@ -116,7 +126,7 @@ function renderStatic() {
   if (board) board.labels.clear = t('tapToClear');
   $('#settingsBtn').innerHTML = ICON.gear;
   $('#settingsBtn').setAttribute('aria-label', t('settings'));
-  const tabs = { city: ICON.city, diary: ICON.book };
+  const tabs = { city: ICON.city, diary: ICON.book, shop: ICON.shop };
   $$('.tab').forEach((b) => {
     const k = b.dataset.tab;
     const dot = b.querySelector('.tab-dot');
@@ -140,6 +150,8 @@ function bindStatic() {
   $('#zoomOutBtn').addEventListener('click', () => { haptic(6); board.zoomStep(-1); });
   $('#zoomFitBtn').addEventListener('click', () => { haptic(6); board.resetView(); });
   $('#drinkNudge').addEventListener('click', () => { haptic(); openDrink(); });
+  $('#coinChip').addEventListener('click', () => switchTab('shop'));
+  $('#view-shop').addEventListener('click', onShopClick);
   $('#hudCard').addEventListener('click', (e) => { const b = e.target.closest('[data-realm]'); if (b) onRealmArrow(b.dataset.realm); });
   $('#view-diary').addEventListener('click', onDiaryClick);
   $('#infoCard').addEventListener('click', onInfoClick);
@@ -152,6 +164,7 @@ function switchTab(tab) {
   $$('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $$('.view').forEach((v) => v.classList.toggle('active', v.id === `view-${tab}`));
   if (tab === 'diary') { dexRealm = realmId(); renderDiary(); markReviewSeen(); }
+  if (tab === 'shop') { shopRealm = realmId(); renderShop(); }
   if (tab === 'city') board.resize();
   else deselect();
 }
@@ -175,9 +188,17 @@ function renderAll() {
   board.layout();
   $('#diaryDot').hidden = !hasUnseenReview();
   if (activeTab === 'diary') renderDiary();
+  if (activeTab === 'shop') renderShop();
+}
+
+function renderCoins() {
+  const n = Math.floor(state.coins * 10) / 10;
+  $('#coinChip').innerHTML = `${ICON.coin}<b>${n}</b>`;
+  $('#coinChip').setAttribute('aria-label', `${t('coins')} ${n}`);
 }
 
 function renderHUD() {
+  renderCoins();
   const st = G.dayStats(state, today());
   const ratio = st.eff / state.goal;
   const tier = G.hydrationTier(state, now());
@@ -206,7 +227,7 @@ function renderHUD() {
 
 function landHUD() {
   const lp = G.landProgress(R());
-  const size = `${lp.size.w}×${lp.size.h}`;
+  const size = tiles(lp.size);
   const rm = REALM_MAP[realmId()];
   const tag = `<b class="realm-tag">${realmImg(rm.id)} ${esc(L(rm.short))}</b>`;
   if (lp.done) return `<div class="hud-land"><span>${tag} ${esc(t(REALM_ORDER.indexOf(rm.id) < REALM_ORDER.length - 1 ? 'landDone' : 'landDoneLast', { size }))}</span></div>`;
@@ -232,7 +253,7 @@ function onRealmArrow(id) {
   const req = G.realmRequirement(state, id);
   toast(t('realmLocked', {
     prev: L(REALM_MAP[req.prev].name), name: L(REALM_MAP[id].name),
-    need: `${req.need.w}×${req.need.h}`, size: `${req.size.w}×${req.size.h}`,
+    need: tiles(req.need), size: tiles(req.size),
   }), { icon: ICON.lock, ms: 3600 });
 }
 
@@ -262,10 +283,11 @@ function maybeRealmIntro() {
   const rm = REALM_MAP[id];
   const m = openModal(`
     <div class="realm-intro">
-      <img class="ri-big animate__animated animate__tada" src="assets/plants/${REALM_ICON[id]}.png" alt="" />
+      ${charPic(id, 'ri-char animate__animated animate__bounceIn')}
       <div class="ri-kicker">${t('realmNew')}</div>
       <h2>${esc(L(rm.name))}</h2>
       <p>${esc(L(rm.desc))}</p>
+      <p class="note" style="text-align:left"><b>${esc(t('meet', { name: L(characterOf(id).name) }))}</b> ${esc(L(characterOf(id).intro))}</p>
       <p class="note" style="text-align:left">${esc(t('realmIntroHow'))}</p>
     </div>
     <div class="row"><button class="btn ghost block" data-close>${t('later')}</button>
@@ -430,7 +452,7 @@ function doDrink(bid, type) {
     }
     if (cur.land) {
       confetti(60);
-      toast(t('landUnlocked', { n: cur.land.cells, size: `${G.landProgress(R()).size.w}×${G.landProgress(R()).size.h}` }), { icon: ICON.grid, ms: 4200 });
+      toast(t('landUnlocked', { n: cur.land.cells, size: tiles(G.landProgress(R()).size) }), { icon: ICON.grid, ms: 4200 });
       haptic(60);
       board.layout();
     } else if (cur.full) toast(t('cityFull'), { icon: ICON.grid, warn: true, ms: 3500 });
@@ -517,6 +539,7 @@ function openBottleEditor(bottle, after) {
 /* ================================================================ board interaction */
 function onTap(pick) {
   if (mode === 'place') { placeTap(pick); return; }
+  if (pick.kind === 'character' || pick.kind === 'house') { deselect(); gardenerTalk(); return; }
   if (pick.kind === 'plant') {
     const hum = R().plants.find((p) => p.id === pick.id && p.rotten);
     if (hum) { clearHumus(hum); return; }
@@ -549,6 +572,41 @@ function inspectTile({ x, z }) {
     const btn = e.target.closest('[data-dexid]');
     if (btn) openDexDetail(btn.dataset.dexid, false);
   });
+}
+
+// the gardener says one of its lines (never the same one twice in a row)
+let lastLine = -1;
+function gardenerTalk() {
+  const c = characterOf(realmId());
+  if (!c) return;
+  let i = Math.floor(Math.random() * c.lines.length);
+  if (i === lastLine) i = (i + 1) % c.lines.length;
+  lastLine = i;
+  haptic(10);
+  board.say(L(c.lines[i]));
+}
+
+// harvest: the plant turns into coins (shiny plants give five times as many, after a check)
+async function harvest(p) {
+  const n = G.harvestValue(p);
+  if (!n) return;
+  if (p.shiny) {
+    const ok = await confirmBox(t('harvestShinyQ', { name: plantName(p.species), n }), { okText: t('harvestFor', { n }) });
+    if (!ok) return;
+  }
+  const { x, z } = p;
+  const big = PLANT_MAP[p.species].size === 2;
+  const r = G.harvestPlant(R(), p.id);
+  if (!r) return;
+  save();
+  deselect();
+  haptic(20);
+  board.puff(x + (big ? 0.5 : 0), z + (big ? 0.5 : 0));
+  board.floatText(x, z, `+${n}`);
+  board.sync(R(), now());
+  renderHUD();
+  toast(t('harvested', { name: plantName(p.species), n }), { icon: ICON.coin, ms: 2600 });
+  if (p.shiny) confetti(40);
 }
 
 // humus is cleared with one tap
@@ -599,10 +657,11 @@ function renderInfo() {
       <button class="icon-btn info-close" data-i="close" aria-label="${t('close')}">${ICON.close}</button></div>
     <div class="info-lines">${lines.join('')}</div>
     <div class="info-actions">
+      ${G.harvestValue(p) ? `<button class="btn sm primary harvest-btn" data-i="harvest">${ICON.harvest}${t('harvestFor', { n: G.harvestValue(p) })}</button>` : ''}
       <button class="btn sm" data-i="card">${ICON.book}${t('dexTab')}</button>
       ${p.dead ? `<button class="btn sm danger" data-i="remove">${ICON.trash}${t('remove')}</button>` : `
-        <button class="btn sm" data-i="move">${ICON.move}${t('move')}</button>
-        <button class="btn ghost sm" data-i="remove">${ICON.trash}${t('remove')}</button>`}
+        <button class="btn sm" data-i="move" aria-label="${t('move')}">${ICON.move}${t('move')}</button>
+        <button class="btn ghost sm" data-i="remove" aria-label="${t('remove')}">${ICON.trash}${t('remove')}</button>`}
     </div>`;
   if (card.hidden) { card.hidden = false; card.classList.remove('animate__fadeInUp'); void card.offsetWidth; card.classList.add('animate__animated', 'animate__fadeInUp', 'animate__faster'); }
   $('#drinkBtn').hidden = true;
@@ -633,6 +692,7 @@ async function onInfoClick(e) {
   const p = R().plants.find((x) => x.id === id);
   if (!p) { deselect(); return; }
   if (a === 'card') openDexDetail(p.species, p.shiny);
+  if (a === 'harvest') harvest(p);
   if (a === 'move') startPlacing(id);
   if (a === 'remove') {
     const message = p.mound ? t('removeMoundQ') : p.shiny ? t('removeShinyQ', { name: plantName(p.species) }) : p.dead ? t('removeDeadQ') : t('removePlantQ');
@@ -996,6 +1056,62 @@ function maybeMorningReview() {
   return true;
 }
 
+/* ================================================================ shop: house decorations */
+function renderShop() {
+  const open = G.unlockedRealms(state);
+  if (!open.includes(shopRealm)) shopRealm = realmId();
+  const r = G.realmView(state, shopRealm);
+  const c = characterOf(shopRealm);
+  const d = G.decorOf(r);
+  $('#view-shop').innerHTML = `
+    <div class="page">
+      ${open.length > 1 ? `<div class="seg realm-seg">
+        ${REALMS.map((x) => `<button data-shoprealm="${x.id}" class="${shopRealm === x.id ? 'on' : ''}" ${open.includes(x.id) ? '' : 'disabled'}>${open.includes(x.id) ? realmImg(x.id) : ICON.lock}${esc(L(x.short))}</button>`).join('')}
+      </div>` : ''}
+      <div class="card shop-head">
+        ${charPic(shopRealm, 'shop-char')}
+        <div class="shop-head-text">
+          <h3>${ICON.house}${esc(t('shopHouse', { name: L(c.name) }))}</h3>
+          <p>${esc(t('shopIntro'))}</p>
+          <span class="pill coin-pill">${ICON.coin}${esc(t('coinsNow', { n: Math.floor(state.coins * 10) / 10 }))}</span>
+        </div>
+      </div>
+      <div class="decor-list">
+        ${DECOR.map((x) => {
+          const owned = d.owned.includes(x.id); const on = owned && !d.off.includes(x.id);
+          const afford = state.coins >= x.price;
+          return `<div class="card decor-item${owned ? ' owned' : ''}">
+            <span class="decor-pic">${DECOR_ICON[x.id]}</span>
+            <span class="decor-text"><b>${esc(L(x.name))}</b><small>${esc(L(x.desc))}</small></span>
+            ${owned
+              ? `<button class="btn sm ${on ? '' : 'primary'}" data-decor-toggle="${x.id}">${on ? t('decorHide') : t('decorShow')}</button>`
+              : `<button class="btn sm primary${afford ? '' : ' poor'}" data-decor-buy="${x.id}">${ICON.coin}${x.price}</button>`}
+          </div>`;
+        }).join('')}
+      </div>
+      <p class="note">${esc(t('harvestNote'))}</p>
+      <p class="note">${esc(t('houseTap', { name: L(c.name) }))}</p>
+    </div>`;
+}
+
+function onShopClick(e) {
+  const rb = e.target.closest('[data-shoprealm]');
+  if (rb) { shopRealm = rb.dataset.shoprealm; renderShop(); return; }
+  const r = G.realmView(state, shopRealm || realmId());
+  const buy = e.target.closest('[data-decor-buy]');
+  if (buy) {
+    const def = DECOR_MAP[buy.dataset.decorBuy];
+    if (!G.buyDecor(r, def.id)) { toast(t('notEnough'), { icon: ICON.coin, warn: true }); haptic(25); return; }
+    save(); haptic(30); confetti(36);
+    toast(t('decorBought', { name: L(def.name), who: L(characterOf(shopRealm).name) }), { icon: ICON.house, ms: 3000 });
+    renderShop(); renderHUD();
+    board.sync(R(), now());
+    return;
+  }
+  const tg = e.target.closest('[data-decor-toggle]');
+  if (tg) { G.toggleDecor(r, tg.dataset.decorToggle); save(); haptic(10); renderShop(); board.sync(R(), now()); }
+}
+
 /* ================================================================ settings */
 function openSettings() {
   const m = openSheet(`
@@ -1056,11 +1172,12 @@ function openSettings() {
         offset = 0;
         if (mode === 'place') exitPlace();
         deselect();
-        dexRealm = null; dexShiny = false; diaryPane = 'diary'; calMonth = null;
+        dexRealm = null; dexShiny = false; diaryPane = 'diary'; calMonth = null; shopRealm = null;
         state = G.createInitialState(now(), getLang());
         switchTab('city');
         save();
         renderAll();
+        board.enter(1900);
         setTimeout(() => { hideLoader(); showWelcome(); }, 1800);
       }
     }

@@ -1,7 +1,8 @@
 import {
   REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL, HABITAT_TEXT_BY_REALM, REALM_TIPS, FOREST_TERRAIN, OLD_FOREST_TERRAIN, SEA_TERRAIN,
-  REALM_PLANTS, REALM_BUILDINGS,
+  REALM_PLANTS, REALM_BUILDINGS, OLD_FOREST_TERRAIN_2, OLD_SEA_TERRAIN,
 } from './realmdata.js';
+import { CHARACTERS, CHARACTER_MAP, characterOf } from './characters.js';
 
 // Static game data: bottles, plants, buildings, tips.
 // Every text has { zh, en } so it can follow the language switch.
@@ -25,8 +26,9 @@ export const ROT_EVERY_ML = 100;        // past the cap, every 100 ml rots one l
 export const SEED_PRICE = 6; // unused: there are no seeds in Simple Water Town
 
 // Terrain of a new town. G = grass, W = water, S = sand.
-// The town starts as a tiny 2x3 plot (x 4-5, z 3-5) holding one small spring at (5,4);
-// as you drink, the land expands and reveals the river, the oasis and the desert.
+// Every map is a field of triangles (see board.js): cell (x, z) points up when x + z is even.
+// The six triangles around the middle form a fixed hexagon that holds the little white house;
+// the land grows around it in rings. Only the cells listed in LAND_LEVELS are ever land.
 export const OLD_TOWN_TERRAIN = [
   'GGGGGGGGGG',
   'GWGGGGGGGG',
@@ -39,8 +41,8 @@ export const OLD_TOWN_TERRAIN = [
   'SWSSGGGGWG',
   'SSSSGGGGWG',
 ];
-
-export const TERRAIN = [
+// the 5x5 version of the map (before the hexagon land)
+export const OLD_TOWN_TERRAIN_2 = [
   'GGGGGGGGGG',
   'GWGGGGGGGG',
   'GGGGGGGGGG',
@@ -51,6 +53,20 @@ export const TERRAIN = [
   'SSSGGGGGWG',
   'SWSSGGGGWG',
   'SSSSGGGGWG',
+];
+
+// A stream runs east from the house; a little oasis pool sits in the desert to the west.
+export const TERRAIN = [
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGSGGGGGGG',
+  'GWSGGGGWWW',
+  'GSGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
+  'GGGGGGGGGG',
 ];
 
 // Map used by towns created before land expansion existed (they keep their full 10x10 land).
@@ -67,16 +83,64 @@ export const LEGACY_TERRAIN = [
   'GGGWGGGSSS',
 ];
 
-// Land expansion. rect = [x0, z0, x1, z1] (inclusive) of open land; need = lifetime effective ml.
-// Each step adds one row or column, growing outward from the starting 2x3 plot.
-export const LAND_LEVELS = [
-  { rect: [4, 3, 5, 5], need: 0 },      // 2x3 start, one small spring
-  { rect: [3, 3, 5, 5], need: 1000 },   // 3x3
-  { rect: [3, 3, 5, 6], need: 2500 },   // 3x4
-  { rect: [3, 3, 6, 6], need: 4500 },   // 4x4 - the river appears
-  { rect: [3, 2, 6, 6], need: 7000 },   // 4x5
-  { rect: [2, 2, 6, 6], need: 10000 },  // 5x5 - the most a realm gets; the next realm opens here
+// The house: six triangles around the middle point, a fixed hexagon on every map.
+export const HOUSE_CELLS = [[4, 4], [5, 4], [6, 4], [4, 5], [5, 5], [6, 5]];
+// the cell right in front of the door
+export const DOOR_CELL = [5, 6];
+
+// Land expansion, in rings around the house. add = cells this level opens; need = lifetime effective ml.
+//   0  a six-pointed star: the house and one triangle on each of its sides (6 tiles to plant)
+//   1  three corners of the first ring             2  the other three: a full hexagon (18 tiles)
+//   3-5  the triangles along the hexagon's sides, four at a time (30 tiles) - the next realm opens
+const LAND_STEPS = [
+  { need: 0, add: [[5, 3], [3, 4], [7, 4], [3, 5], [5, 6], [7, 5]] },
+  { need: 1000, add: [[8, 4], [8, 5], [3, 3], [4, 3], [3, 6], [4, 6]] },
+  { need: 2500, add: [[2, 4], [2, 5], [6, 3], [7, 3], [6, 6], [7, 6]] },
+  { need: 4500, add: [[4, 2], [6, 2], [4, 7], [6, 7]] },
+  { need: 7000, add: [[2, 3], [1, 4], [1, 5], [2, 6]] },
+  { need: 10000, add: [[8, 3], [9, 4], [9, 5], [8, 6]] },
 ];
+export const LAND_LEVELS = [];
+{
+  let cells = HOUSE_CELLS.map((c) => c.slice());
+  for (const step of LAND_STEPS) {
+    cells = cells.concat(step.add.map((c) => c.slice()));
+    const xs = cells.map((c) => c[0]); const zs = cells.map((c) => c[1]);
+    LAND_LEVELS.push({
+      need: step.need,
+      cells: cells.slice(),
+      set: new Set(cells.map(([x, z]) => `${x},${z}`)),
+      rect: [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)], // bounding box
+      tiles: cells.length - HOUSE_CELLS.length, // cells you can plant on
+    });
+  }
+}
+
+// Harvest: coins for a plant by growth stage (2x2 plants give three times as much); shiny plants give five times.
+export const HARVEST_COINS = { sprout: 1, young: 2, mature: 4, bloom: 6, fruit: 10 };
+export const HARVEST_BIG = 3;
+export const SHINY_HARVEST = 5;
+
+// Decorations for the little white house, bought in the shop with water coins.
+// Each garden's house keeps its own decorations.
+export const DECOR = [
+  { id: 'ivy', price: 30,
+    name: { zh: '常春藤', en: 'Ivy' },
+    desc: { zh: '從牆腳慢慢爬上來的小葉子，讓白牆多一點綠。', en: 'Little leaves creeping up from the foot of the wall.' } },
+  { id: 'windowbox', price: 45,
+    name: { zh: '窗台花箱', en: 'Window Box' },
+    desc: { zh: '掛在窗下的小木箱，開著紅色的小花。', en: 'A little wooden box under the window, full of red flowers.' } },
+  { id: 'moss', price: 60,
+    name: { zh: '屋頂苔蘚', en: 'Moss Roof' },
+    desc: { zh: '圓屋頂上長出一叢叢軟綿綿的苔蘚。', en: 'Soft tufts of moss on the round roof.' } },
+  { id: 'gloryarch', price: 80,
+    name: { zh: '牽牛花拱門', en: 'Morning Glory Arch' },
+    desc: { zh: '藤蔓沿著門框攀爬，開滿藍紫色的喇叭花。', en: 'A vine climbs around the door, covered in blue trumpet flowers.' } },
+  { id: 'wisteria', price: 120,
+    name: { zh: '紫藤花簾', en: 'Wisteria Curtain' },
+    desc: { zh: '從屋簷垂下一串串紫藤花，風一吹就輕輕搖晃。', en: 'Clusters of wisteria hang from the eaves and sway in the breeze.' } },
+];
+export const DECOR_MAP = Object.fromEntries(DECOR.map((d) => [d.id, d]));
 
 export const BOTTLE_ICONS = ['flask', 'sport', 'jug', 'cup', 'thermos'];
 
@@ -256,6 +320,7 @@ void TOWN_BUILDINGS_UNUSED; void REALM_BUILDINGS;
 export const BUILDING_MAP = Object.fromEntries(BUILDINGS.map((b) => [b.id, b]));
 export {
   REALMS, REALM_MAP, REALM_ORDER, REALM_UNLOCK_LEVEL, HABITAT_TEXT_BY_REALM, REALM_TIPS, FOREST_TERRAIN, OLD_FOREST_TERRAIN, SEA_TERRAIN,
+  OLD_FOREST_TERRAIN_2, OLD_SEA_TERRAIN, CHARACTERS, CHARACTER_MAP, characterOf,
 };
 // habitat label for a token in a realm
 export function habitatText(token, realm = 'town') {

@@ -124,7 +124,7 @@ body.thirsty-mode .brand-logo { background-image: url('../icons/icon-thirsty.svg
 .zoom-pair .fab:last-child { border-radius: 0 0 14px 14px; border-top: 1px solid rgba(0,0,0,.06); }
 .zoom-pair .fab:active { box-shadow: var(--inset); }
 
-.tabbar { position: relative; z-index: 5; display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; height: calc(var(--tab-h) + var(--safe-b) + 12px); padding: 6px 18px calc(6px + var(--safe-b)); background: var(--bg); }
+.tabbar { position: relative; z-index: 5; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; height: calc(var(--tab-h) + var(--safe-b) + 12px); padding: 6px 18px calc(6px + var(--safe-b)); background: var(--bg); }
 .tab { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--ink-faint); font-size: 14px; font-weight: 800; border-radius: 14px; }
 .tab svg { width: 22px; height: 22px; }
 .tab.active { color: var(--accent); box-shadow: var(--inset-sm); }
@@ -433,3 +433,31 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 30px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
+
+/* ------------------------------------------------------------ coins, gardeners, shop */
+.coin-chip { display: inline-flex; align-items: center; gap: 5px; padding: 0 12px 0 9px; color: var(--ink); }
+.coin-chip svg { width: 19px; height: 19px; color: var(--accent); }
+.coin-chip b { font-weight: 900; font-variant-numeric: tabular-nums; }
+.char-pic { display: inline-block; background-repeat: no-repeat; background-size: 400% 400%; background-position: 0 0; }
+.ri-char { height: 150px; margin: 0 auto 6px; display: block; }
+.shop-head { display: flex; gap: 14px; align-items: center; }
+.shop-char { height: 128px; flex: none; }
+.shop-head-text h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; }
+.shop-head-text h3 svg { width: 20px; height: 20px; }
+.shop-head-text p { margin: 0 0 8px; font-size: 13px; color: var(--ink-soft, #666); line-height: 1.45; }
+.coin-pill { display: inline-flex; align-items: center; gap: 4px; }
+.coin-pill svg { width: 16px; height: 16px; color: var(--accent); }
+.decor-list { display: grid; gap: 12px; margin: 14px 0; }
+.decor-item { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin: 0; }
+.decor-pic { flex: none; width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; box-shadow: var(--inset-sm); color: var(--ink); }
+.decor-item.owned .decor-pic { color: var(--accent); }
+.decor-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.decor-text b { font-size: 15px; }
+.decor-text small { font-size: 12px; color: var(--ink-faint); line-height: 1.4; }
+.decor-item .btn { flex: none; gap: 4px; }
+.decor-item .btn svg { width: 16px; height: 16px; }
+.decor-item .btn.poor { color: var(--ink-faint); }
+.realm-seg button[disabled] { opacity: .45; }
+.harvest-btn svg { width: 18px; height: 18px; }
+.info-actions { flex-wrap: wrap; }
+.info-actions .harvest-btn { flex-basis: 100%; }

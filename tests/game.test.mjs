@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import * as G from '../js/game.js';
-import { LAND_LEVELS, LEGACY_TERRAIN, PLANTS, PLANT_ICONS, BUILDINGS, SHINY_CHANCE, REALM_ORDER } from '../js/data.js';
+import { LAND_LEVELS, LEGACY_TERRAIN, PLANTS, PLANT_ICONS, BUILDINGS, SHINY_CHANCE, REALM_ORDER, HOUSE_CELLS, DECOR, CHARACTERS, REALMS, OLD_TOWN_TERRAIN_2 } from '../js/data.js';
 import { PLANT_ART, plantPose } from '../js/plantArt.js';
 
 const DAY = 86400000;
@@ -24,29 +24,45 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   assert.equal(s.inventory.seeds, 0, 'no seeds');
 }
 
-/* ---------------------------------------------------- starting plot */
+/* ---------------------------------------------------- starting plot: a star around the house */
 {
   const s = G.createInitialState(now);
-  const [x0, z0, x1, z1] = G.landRect(s);
-  assert.equal((x1 - x0 + 1) * (z1 - z0 + 1), 6, '2x3 plot');
+  const cells = G.landCells(s);
+  assert.equal(cells.length, 12, 'house hexagon + six points');
+  assert.equal(G.landProgress(s).size, 6, 'six tiles to plant');
+  // the house is six triangles around one point: three in each of two rows, alternating up and down
+  assert.equal(HOUSE_CELLS.length, 6);
+  for (const [x, z] of HOUSE_CELLS) {
+    assert.ok(G.isLand(s, x, z) && G.isHouse(x, z) && !G.isUnlocked(s, x, z), 'house cell ' + x + ',' + z);
+    assert.equal(G.canPlacePlant(s, 'clover', { x, z }), false, 'nothing grows on the house plot');
+  }
+  // every map has the same house in every land level
+  for (const lvl of LAND_LEVELS) for (const [x, z] of HOUSE_CELLS) assert.ok(lvl.set.has(`${x},${z}`));
   let water = 0;
-  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) if (G.terrainAt(s, x, z) === 'W') water++;
+  for (const [x, z] of cells) if (G.terrainAt(s, x, z) === 'W') water++;
   assert.equal(water, 1, 'one small spring');
   for (const p of s.plants) assert.ok(G.canPlacePlant(s, p.species, spotOf(p), p.id), 'starter ' + p.species);
   assert.equal(G.canPlacePlant(s, 'clover', { x: 0, z: 0 }), false, 'locked land');
+  // land grows in rings and never loses a cell
+  for (let i = 1; i < LAND_LEVELS.length; i++) {
+    for (const [x, z] of LAND_LEVELS[i - 1].cells) assert.ok(LAND_LEVELS[i].set.has(`${x},${z}`));
+    assert.ok(LAND_LEVELS[i].tiles > LAND_LEVELS[i - 1].tiles);
+  }
+  assert.equal(LAND_LEVELS[LAND_LEVELS.length - 1].tiles, 30);
 }
 
 /* ---------------------------------------------------- habitats still follow nature */
 {
   const s = G.createInitialState(now); s.landLevel = MAX;
-  assert.equal(G.canPlacePlant(s, 'cactus', { x: 6, z: 4 }), false, 'cactus in river');
-  assert.equal(G.canPlacePlant(s, 'cactus', { x: 6, z: 3 }), false, 'cactus by river');
-  assert.equal(G.canPlacePlant(s, 'cactus', { x: 2, z: 2 }), true, 'cactus on dry grass');
-  assert.equal(G.canPlacePlant(s, 'waterlily', { x: 2, z: 2 }), false);
-  assert.equal(G.canPlacePlant(s, 'waterlily', { x: 6, z: 4 }), true);
-  assert.equal(G.canPlacePlant(s, 'lotus', { x: 6, z: 4 }), true, 'lotus grows in water (no pond needed)');
-  assert.equal(G.canPlacePlant(s, 'palm', { x: 6, z: 5 }), true, 'palm on the sandy river bank (oasis)');
-  assert.equal(G.canPlacePlant(s, 'palm', { x: 2, z: 6 }), false, 'palm on dry sand');
+  assert.equal(G.canPlacePlant(s, 'cactus', { x: 8, z: 4 }), false, 'cactus in the stream');
+  assert.equal(G.canPlacePlant(s, 'cactus', { x: 7, z: 3 }), false, 'cactus by the stream');
+  assert.equal(G.canPlacePlant(s, 'cactus', { x: 3, z: 3 }), true, 'cactus on dry grass');
+  assert.equal(G.canPlacePlant(s, 'waterlily', { x: 3, z: 3 }), false);
+  assert.equal(G.canPlacePlant(s, 'waterlily', { x: 8, z: 4 }), true);
+  assert.equal(G.canPlacePlant(s, 'lotus', { x: 8, z: 4 }), true, 'lotus grows in water (no pond needed)');
+  assert.equal(G.canPlacePlant(s, 'palm', { x: 2, z: 4 }), true, 'palm on the sand by the oasis pool');
+  assert.equal(G.canPlacePlant(s, 'palm', { x: 2, z: 3 }), false, 'palm on dry sand');
+  assert.equal(G.canPlacePlant(s, 'barrel', { x: 2, z: 3 }), true, 'barrel cactus on sand');
 }
 
 /* ---------------------------------------------------- drinking, sprouts, land */
@@ -54,7 +70,7 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   const s = G.createInitialState(now);
   const w = G.addBottle(s, { name: 'Big', capacity: 1000, icon: 'jug' });
   const r = G.drink(s, w.id, 'water', now, () => 0.3);
-  assert.deepEqual(r.land, { from: 0, to: 1, cells: 3 });
+  assert.deepEqual(r.land, { from: 0, to: 1, cells: 6 });
   assert.equal(r.sprouts.length, 2);
   for (const p of s.plants) assert.ok(G.canPlacePlant(s, p.species, spotOf(p), p.id), 'sprout valid ' + p.species);
   const r2 = G.drink(s, w.id, 'drink', now + 1000);
@@ -75,7 +91,7 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   const b2 = G.addBottle(s2, { name: 'x', capacity: 500, icon: 'cup' });
   for (let d = 0; d < 5; d++) { G.processDays(s2, now + d * DAY); for (let k = 0; k < 4; k++) G.drink(s2, b2.id, 'water', now + d * DAY + k * 3 * H); }
   G.processDays(s2, now + 5 * DAY);
-  assert.equal(s2.plants.find((p) => p.species === 'fern').perfectDays, 5);
+  assert.equal(s2.plants.find((p) => p.species === 'clover').perfectDays, 5);
   assert.ok(s2.plants.every((p) => !p.dead));
 }
 
@@ -96,8 +112,8 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   let t = now;
   while (s.landLevel < MAX) { t += 3 * H; G.drink(s, w.id, 'water', t); }
   assert.deepEqual(G.unlockedRealms(s), ['town', 'forest']);
-  assert.equal(MAX, 5, 'land stops at 5x5'); assert.deepEqual(G.landRect(s), [2, 2, 6, 6]);
-  t += 3 * H; G.drink(s, w.id, 'water', t); assert.equal(s.landLevel, MAX, 'no bigger than 5x5');
+  assert.equal(MAX, 5, 'land stops at the sixth ring step'); assert.equal(G.landCells(s).length, 36);
+  t += 3 * H; G.drink(s, w.id, 'water', t); assert.equal(s.landLevel, MAX, 'no bigger than 30 tiles');
   assert.equal(G.landProgress(s).done, true);
   const F = G.realmView(s, 'forest');
   assert.equal(F.buildings.length, 0, 'realms start without buildings');
@@ -110,8 +126,9 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   const S = G.realmView(s, 'sea');
   for (const p of S.plants) assert.ok(G.canPlacePlant(S, p.species, spotOf(p), p.id), 'sea starter ' + p.species);
   S.landLevel = MAX;
-  assert.equal(G.canPlacePlant(S, 'crinoid', { x: 4, z: 2 }), true, 'sea lily in the trench');
-  assert.equal(G.canPlacePlant(S, 'seagrass', { x: 3, z: 2 }), false, 'seagrass not on rock');
+  assert.equal(G.canPlacePlant(S, 'crinoid', { x: 6, z: 6 }), true, 'sea lily in the trench');
+  assert.equal(G.canPlacePlant(S, 'seagrass', { x: 7, z: 3 }), false, 'seagrass not on rock');
+  assert.equal(G.canPlacePlant(S, 'seagrass', { x: 2, z: 4 }), true, 'seagrass on the seabed');
 }
 
 /* ---------------------------------------------------- older saves with land past 5x5 */
@@ -120,12 +137,19 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   s.terrain = (await import('../js/data.js')).OLD_TOWN_TERRAIN.slice();
   s.landLevel = 12;
   s.plants.push({ id: 'p_far', species: 'clover', x: 8, z: 1, leaves: 2, plantedOn: G.dayKey(now), lastWatered: G.dayKey(now), stored: false });
+  s.plants.push({ id: 'p_house', species: 'clover', x: 5, z: 5, leaves: 2, plantedOn: G.dayKey(now), lastWatered: G.dayKey(now), stored: false });
+  delete s.decor;
   const m = G.migrate(JSON.parse(JSON.stringify(s)));
   assert.equal(m.landLevel, MAX);
-  assert.equal(m.terrain[5][6], 'S', 'old default map gets the new sand patch');
-  const far = m.plants.find((p) => p.id === 'p_far');
-  assert.ok(far && G.isUnlocked(m, far.x, far.z), 'a plant outside the land moves inside');
-  assert.ok(G.unlockedRealms(m).includes('forest'), 'a 5x5 town opens the rainforest');
+  assert.equal(m.terrain[4][8], 'W', 'old default map gets the new hexagon map');
+  for (const id of ['p_far', 'p_house']) {
+    const p = m.plants.find((q) => q.id === id);
+    assert.ok(p && G.isUnlocked(m, p.x, p.z) && !G.isHouse(p.x, p.z), 'a plant outside the land or under the house moves ' + id);
+  }
+  assert.ok(G.unlockedRealms(m).includes('forest'), 'a full town opens the rainforest');
+  assert.deepEqual(m.decor, { owned: [], off: [] });
+  const s5 = G.createInitialState(now); s5.terrain = OLD_TOWN_TERRAIN_2.slice();
+  assert.deepEqual(G.migrate(s5).terrain, G.createInitialState(now).terrain, 'the 5x5 map is redrawn too');
 }
 
 /* ---------------------------------------------------- little mounds before new plants */
@@ -162,7 +186,7 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
   const w = G.addBottle(s, { name: 'x', capacity: 300, icon: 'cup' });
   G.drink(s, w.id, 'water', now);
   G.processDays(s, now + 4 * DAY);
-  const fern = s.plants.find((p) => p.species === 'fern');
+  const fern = s.plants.find((p) => p.species === 'clover');
   assert.equal(G.plantStatus(s, fern, now + 4 * DAY).withered, true, 'three dry days: withered');
   assert.equal(G.plantStage(fern), 'dead');
   const r = G.drink(s, w.id, 'water', now + 4 * DAY + H);
@@ -392,6 +416,69 @@ const spotOf = (p) => ({ x: p.x, z: p.z });
     }
     assert.deepEqual(seen, new Set(PLANTS.filter((p) => p.realm === realm).map((p) => p.id)));
     G.updateRealms(s, now);
+  }
+}
+
+/* ---------------------------------------------------- harvest */
+{
+  const s = G.createInitialState(now);
+  const clover = s.plants.find((p) => p.species === 'clover');
+  const coins = s.coins;
+  assert.equal(G.harvestValue(clover), 1, 'a sprout gives one coin');
+  clover.wateredDays = 3; assert.equal(G.harvestValue(clover), 4, 'a mature plant gives more');
+  clover.shiny = true; assert.equal(G.harvestValue(clover), 20, 'shiny plants give five times as much');
+  const r = G.harvestPlant(s, clover.id);
+  assert.equal(r.coins, 20); assert.equal(s.coins, coins + 20);
+  assert.ok(!s.plants.includes(clover), 'the plant leaves the garden');
+  assert.ok(s.discovered.plants.clover, 'the book keeps it');
+  // nothing to harvest from mounds, withered plants or humus
+  const m = G.spawnNatural(s, now, () => 0.5);
+  assert.equal(G.harvestValue(m), 0); assert.equal(G.harvestPlant(s, m.id), null);
+  const d = s.plants.find((p) => p.species === 'duckweed'); d.dead = true;
+  assert.equal(G.harvestPlant(s, d.id), null); d.rotten = true; assert.equal(G.harvestValue(d), 0);
+  // in another garden, coins still go to the shared purse
+  s.landLevel = MAX; G.updateRealms(s, now);
+  const F = G.realmView(s, 'forest');
+  const before = s.coins;
+  const fp = F.plants[0];
+  assert.ok(G.harvestPlant(F, fp.id).coins > 0); assert.ok(s.coins > before);
+  assert.ok(!F.plants.includes(fp));
+}
+
+/* ---------------------------------------------------- house decorations */
+{
+  assert.equal(DECOR.length, 5);
+  const s = G.createInitialState(now);
+  s.coins = 10;
+  assert.equal(G.buyDecor(s, 'ivy'), false, 'not enough coins');
+  s.coins = 200;
+  assert.equal(G.buyDecor(s, 'ivy'), true); assert.equal(s.coins, 170);
+  assert.equal(G.buyDecor(s, 'ivy'), false, 'only once per house');
+  assert.deepEqual(G.decorShown(s), ['ivy']);
+  G.toggleDecor(s, 'ivy'); assert.deepEqual(G.decorShown(s), [], 'can be taken down');
+  G.toggleDecor(s, 'ivy'); assert.deepEqual(G.decorShown(s), ['ivy']);
+  s.landLevel = MAX; G.updateRealms(s, now);
+  const F = G.realmView(s, 'forest');
+  assert.deepEqual(G.decorShown(F), [], 'each garden decorates its own house');
+  assert.equal(G.buyDecor(F, 'moss'), true); assert.equal(s.coins, 110, 'the purse is shared');
+  assert.deepEqual(G.decorShown(s), ['ivy']);
+  const back = G.migrate(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(G.decorShown(G.realmView(back, 'forest')), ['moss'], 'decorations are saved');
+}
+
+/* ---------------------------------------------------- gardeners */
+{
+  assert.equal(CHARACTERS.length, REALMS.length, 'one gardener per garden');
+  for (const r of REALMS) {
+    const c = CHARACTERS.find((x) => x.realm === r.id);
+    assert.ok(c, 'gardener for ' + r.id);
+    assert.equal(c.lines.length, 15, 'fifteen lines for ' + c.id);
+    assert.equal(new Set(c.lines.map((l) => l.zh)).size, 15);
+    for (const l of c.lines) assert.ok(l.zh && l.en);
+    assert.ok(fs.existsSync(new URL('../' + c.sheet, import.meta.url)), c.sheet);
+    const png = fs.readFileSync(new URL('../' + c.sheet, import.meta.url));
+    assert.equal(png.readUInt32BE(16), c.frameW * 4, 'sheet width ' + c.id);
+    assert.equal(png.readUInt32BE(20), c.frameH * 4, 'sheet height ' + c.id);
   }
 }
 
